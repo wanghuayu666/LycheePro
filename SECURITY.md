@@ -3,7 +3,7 @@
 ## 报告漏洞
 
 请不要在公开 issue 里报告安全问题。请通过 GitHub Security Advisories 私下报告，并附上复现步骤：
-https://github.com/wanghuayu666/lizhi-pro/security/advisories/new
+https://github.com/wanghuayu666/LycheePro/security/advisories/new
 
 ## 需要注意的设计
 

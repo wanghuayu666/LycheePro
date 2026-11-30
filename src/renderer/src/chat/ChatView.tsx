@@ -222,7 +222,7 @@ function EmptyState() {
       <BrandLogo brand="app" px={56} />
       <h2 className="text-[17px] leading-6 font-medium tracking-tight text-ink">荔枝Pro</h2>
       <p className="max-w-md text-[13px] leading-5 text-ink-secondary">
-        多个网页 AI 账号一起回答，原生回复按块还原；需要落地时自动生成任务单，派给执行 Agent 真实执行并回传汇报。输入 @ 点名某个 AI，/ 查看命令。
+        多个网页 AI 账号一起响应你的需求；多Agent同时执行落地，让网页端AI也能干活写代码。输入 @ 点名某个 AI，/ 查看命令。
       </p>
       {accounts.length === 0 && (
         <button type="button" onClick={() => useUi.getState().openSettings('accounts')} className="press h-9 rounded-full bg-status-online px-4 text-[14px] font-semibold text-white hover:brightness-95">

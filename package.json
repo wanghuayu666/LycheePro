@@ -8,9 +8,9 @@
   "author": "wanghuayu666",
   "repository": {
     "type": "git",
-    "url": "https://github.com/wanghuayu666/lizhi-pro.git"
+    "url": "https://github.com/wanghuayu666/LycheePro.git"
   },
-  "homepage": "https://github.com/wanghuayu666/lizhi-pro",
+  "homepage": "https://github.com/wanghuayu666/LycheePro",
   "license": "MIT",
   "scripts": {
     "dev": "electron-vite dev",
