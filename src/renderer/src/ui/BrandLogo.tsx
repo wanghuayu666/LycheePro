@@ -4,7 +4,7 @@
  */
 import { SquareTerminal } from 'lucide-react'
 import type { AgentConfig } from '@shared/types'
-// 荔枝Pro Logo：白里带粉的渐变圆角底 + 荔枝Pro（大尺寸带 LYCHEE 字样，小尺寸只有荔枝Pro）
+// 荔枝Pro Logo：白里带粉的渐变圆角底 + 荔枝Pro（48px 及以上带 LYCHEE 字样（欢迎页、关于页），更小只有荔枝Pro）
 import lizhiLogo from '@/assets/brand/lizhi-logo.png'
 import lizhiLogoSmall from '@/assets/brand/lizhi-logo-small.png'
 import claudeLogo from '@/assets/brand/claude-color.svg'
@@ -43,7 +43,7 @@ export function BrandLogo({ brand, px = 28, className, title }: { brand: BrandId
         className={cn('inline-grid shrink-0 place-items-center overflow-hidden rounded-[22.5%]', className)}
         style={{ width: px, height: px }}
       >
-        <img src={px < 64 ? lizhiLogoSmall : lizhiLogo} alt="" draggable={false} className="size-full select-none" />
+        <img src={px < 48 ? lizhiLogoSmall : lizhiLogo} alt="" draggable={false} className="size-full select-none" />
       </span>
     )
   }

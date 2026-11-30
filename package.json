@@ -1,7 +1,7 @@
 {
   "name": "lizhi-pro",
   "productName": "荔枝Pro",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "荔枝Pro — 多网页 AI 账号聚合 + 本地 Agent 执行（精简架构版）",
   "main": "./out/main/index.js",
