@@ -1,0 +1,29 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>荔枝Pro沙箱</title>
+    <!--
+      荔枝Pro artifact 沙箱载入页。
+      以普通 URL 加载（而不是 srcdoc），因此不继承主窗口的 CSP；
+      iframe 带 sandbox（无 allow-same-origin），本页为不透明源。
+      父页面通过 postMessage 发来完整 HTML，这里用 document.write 写入。
+    -->
+    <script>
+      ;(function () {
+        var done = false
+        window.addEventListener('message', function (e) {
+          var d = e.data
+          if (done || !d || d.__lzSandbox !== 'load' || typeof d.html !== 'string') return
+          if (e.source !== window.parent) return
+          done = true
+          document.open()
+          document.write(d.html)
+          document.close()
+        })
+        window.parent.postMessage({ __lzSandbox: 'ready' }, '*')
+      })()
+    </script>
+  </head>
+  <body></body>
+</html>

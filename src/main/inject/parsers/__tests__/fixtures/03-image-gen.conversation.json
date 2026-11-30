@@ -1,0 +1,264 @@
+{
+ "conversation_id": "6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae",
+ "current_node": "51e92337-bee3-4622-9a9f-4074bd26b66c",
+ "title": "画猫",
+ "mapping": {
+  "51e92337-bee3-4622-9a9f-4074bd26b66c": {
+   "id": "51e92337-bee3-4622-9a9f-4074bd26b66c",
+   "message": {
+    "id": "51e92337-bee3-4622-9a9f-4074bd26b66c",
+    "author": {
+     "role": "assistant",
+     "name": null,
+     "metadata": {}
+    },
+    "create_time": 1795858406.179486,
+    "update_time": 1795858408.915633,
+    "content": {
+     "content_type": "text",
+     "parts": [
+      "🐱 好可爱的小猫咪！❤️"
+     ]
+    },
+    "status": "finished_successfully",
+    "end_turn": true,
+    "weight": 1,
+    "metadata": {
+     "finish_details": {
+      "type": "stop",
+      "stop_tokens": "REDACTED"
+     },
+     "is_complete": true,
+     "citations": [],
+     "content_references": [],
+     "model_dil_v2": {
+      "code": "DIL.render(__dil.jsx(()=>{const __dilConstants=DIL.useConstants();const __dilModelDataBindings=DIL.useAppData((appData)=>appData.opGenui?.modelDataBindings??{});return __dil.jsx(\"text\",null,__dilConstants[\"0\"]);},{\"key\":\"body:0\"}));",
+      "constants": {
+       "0": "🐱 好可爱的小猫咪！❤️"
+      },
+      "fallbackMarkdown": "🐱 好可爱的小猫咪！❤️",
+      "fallbackMarkdownVersion": 1,
+      "appData": {
+       "opGenui": {
+        "componentResults": {},
+        "interactionSurface": "mainline",
+        "modelDataBindings": {}
+       }
+      }
+     },
+     "view_state": {},
+     "resolved_model_slug": "gpt-6",
+     "search_result_groups": [],
+     "cot_version": "v5",
+     "conversation_followup_suggestions_eligible": true,
+     "request_id": "REDACTED",
+     "message_type": "next",
+     "turn_exchange_id": "REDACTED",
+     "working_turn_id": "27fb4c0c-5386-4f22-8016-62c3f6fd5527",
+     "model_slug": "gpt-6",
+     "default_model_slug": "auto",
+     "can_save": true,
+     "parent_id": "6bf1ad83-ff0f-44d6-8ba2-ceedc9bfd98c",
+     "turn_id": "1327a420-4d9d-4de9-8d89-6c7099324a29",
+     "model_switcher_deny": []
+    },
+    "recipient": "all",
+    "channel": "final"
+   },
+   "parent": "6bf1ad83-ff0f-44d6-8ba2-ceedc9bfd98c",
+   "children": []
+  },
+  "6bf1ad83-ff0f-44d6-8ba2-ceedc9bfd98c": {
+   "id": "6bf1ad83-ff0f-44d6-8ba2-ceedc9bfd98c",
+   "message": {
+    "id": "6bf1ad83-ff0f-44d6-8ba2-ceedc9bfd98c",
+    "author": {
+     "role": "tool",
+     "name": "t2uay3k.sj1i4kz",
+     "metadata": {}
+    },
+    "create_time": 1795858405.062192,
+    "update_time": 1795858405.062192,
+    "content": {
+     "content_type": "multimodal_text",
+     "parts": [
+      {
+       "content_type": "image_asset_pointer",
+       "asset_pointer": "sediment://file_0000000050788206af0750413a58f3a2",
+       "mime_type": "image/png",
+       "size_bytes": 2303830,
+       "width": 1448,
+       "height": 1086,
+       "fovea": null,
+       "metadata": {
+        "dalle": {
+         "gen_id": "a3e22b23-4ece-4dd4-9894-d5d6b6503a9e",
+         "prompt": "",
+         "seed": null,
+         "parent_gen_id": null,
+         "edit_op": null,
+         "serialization_title": "DALL-E generation metadata"
+        },
+        "gizmo": null,
+        "generation": {
+         "gen_id": "a3e22b23-4ece-4dd4-9894-d5d6b6503a9e",
+         "generation_depth": 1,
+         "total_image_count": 1,
+         "gen_size": "smimage",
+         "gen_size_v2": "24",
+         "seed": null,
+         "parent_gen_id": null,
+         "height": 1086,
+         "width": 1448,
+         "transparent_background": false,
+         "is_sticker": false,
+         "is_purchasable": null,
+         "purchase_hints": null,
+         "serialization_title": "Image Generation metadata",
+         "orientation": "landscape",
+         "projection": "rectilinear",
+         "spritesheet": null,
+         "animation": null,
+         "selected_speed": null,
+         "gif_speed_variants": null,
+         "watermarked_gif_speed_variants": null
+        },
+        "segmentation": null,
+        "container_pixel_height": 1086,
+        "container_pixel_width": 1448,
+        "emu_omit_glimpse_image": null,
+        "emu_patches_override": null,
+        "lpe_keep_patch_ijhw": null,
+        "lpe_delta_encoding_channel": null,
+        "sanitized": false,
+        "asset_pointer_link": null,
+        "watermarked_asset_pointer": null,
+        "is_no_auth_placeholder": null
+       }
+      }
+     ]
+    },
+    "status": "finished_successfully",
+    "end_turn": null,
+    "weight": 0,
+    "metadata": {
+     "image_gen_title": "Wide-Eyed Tabby Kitten on a Cozy Blanket",
+     "turn_exchange_id": "REDACTED",
+     "working_turn_id": "27fb4c0c-5386-4f22-8016-62c3f6fd5527",
+     "permissions": [
+      {
+       "type": "notification",
+       "status": "requested",
+       "notification_channel_id": "image_gen",
+       "notification_channel_name": "ImageGen",
+       "notification_priority": 4
+      }
+     ],
+     "citations": [],
+     "content_references": [],
+     "resolved_model_slug": "gpt-6",
+     "cot_version": "v5",
+     "request_id": "REDACTED",
+     "message_type": "next",
+     "model_slug": "gpt-6",
+     "default_model_slug": "auto",
+     "parent_id": "b96b09ef-ca0f-4272-aa49-1e05ee8d27d3",
+     "turn_id": "1327a420-4d9d-4de9-8d89-6c7099324a29",
+     "can_save": false
+    },
+    "recipient": "all",
+    "channel": "commentary"
+   },
+   "parent": "b96b09ef-ca0f-4272-aa49-1e05ee8d27d3",
+   "children": [
+    "51e92337-bee3-4622-9a9f-4074bd26b66c"
+   ]
+  },
+  "b96b09ef-ca0f-4272-aa49-1e05ee8d27d3": {
+   "id": "b96b09ef-ca0f-4272-aa49-1e05ee8d27d3",
+   "message": {
+    "id": "b96b09ef-ca0f-4272-aa49-1e05ee8d27d3",
+    "author": {
+     "role": "assistant",
+     "name": null,
+     "metadata": {}
+    },
+    "create_time": 1795858394.727156,
+    "update_time": 1795858395.275977,
+    "content": {
+     "content_type": "code",
+     "language": "json",
+     "response_format_name": null,
+     "text": "{\"size\":\"1024x1024\",\"n\":1,\"transparent_background\":false}"
+    },
+    "status": "finished_successfully",
+    "end_turn": false,
+    "weight": 1,
+    "metadata": {
+     "finish_details": {
+      "type": "stop",
+      "stop_tokens": "REDACTED"
+     },
+     "is_complete": true,
+     "citations": [],
+     "content_references": [],
+     "resolved_model_slug": "gpt-6",
+     "cot_version": "v5",
+     "image_gen_estimated_duration_ms": 18962,
+     "request_id": "REDACTED",
+     "message_type": "next",
+     "turn_exchange_id": "REDACTED",
+     "working_turn_id": "27fb4c0c-5386-4f22-8016-62c3f6fd5527",
+     "model_slug": "gpt-6",
+     "default_model_slug": "auto",
+     "parent_id": "deb3a80a-0446-48de-a7b9-27e0dac17b00",
+     "turn_id": "1327a420-4d9d-4de9-8d89-6c7099324a29",
+     "model_switcher_deny": [],
+     "can_save": false
+    },
+    "recipient": "t2uay3k.sj1i4kz",
+    "channel": "commentary"
+   },
+   "parent": "2a5b427f-ce46-4dd5-b10f-e6b074db9235",
+   "children": [
+    "6bf1ad83-ff0f-44d6-8ba2-ceedc9bfd98c"
+   ]
+  },
+  "2a5b427f-ce46-4dd5-b10f-e6b074db9235": {
+   "id": "2a5b427f-ce46-4dd5-b10f-e6b074db9235",
+   "message": {
+    "id": "2a5b427f-ce46-4dd5-b10f-e6b074db9235",
+    "author": {
+     "role": "user",
+     "name": null,
+     "metadata": {}
+    },
+    "create_time": 1795858392.326,
+    "update_time": 1795858408.914732,
+    "content": {
+     "content_type": "text",
+     "parts": [
+      "画一只猫"
+     ]
+    },
+    "status": "finished_successfully",
+    "end_turn": null,
+    "weight": 1,
+    "metadata": {
+     "turn_id": "71b5b2f9-39fa-51c7-92b5-2ee27a137131",
+     "request_id": "REDACTED",
+     "message_source": null,
+     "turn_exchange_id": "REDACTED",
+     "working_turn_id": "27fb4c0c-5386-4f22-8016-62c3f6fd5527",
+     "can_save": false
+    },
+    "recipient": "all",
+    "channel": null
+   },
+   "parent": null,
+   "children": [
+    "b96b09ef-ca0f-4272-aa49-1e05ee8d27d3"
+   ]
+  }
+ }
+}

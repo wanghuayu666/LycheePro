@@ -1,0 +1,121 @@
+/*
+ * 荔枝Pro · 消息样式变量（Pro 只有荔枝Pro自己的一套外观，不再有各平台原生皮肤）
+ * 作用域：.lz-skin；深色：<html class="dark"> 或 <html data-theme="dark">
+ */
+
+.lz-skin {
+  --lz-font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", "Microsoft YaHei", sans-serif;
+  --lz-font-mono: "SF Mono", ui-monospace, Menlo, Monaco, "JetBrains Mono", Consolas, "PingFang SC", monospace;
+  --lz-font-size: 15px;
+  --lz-line-height: 1.7;
+  --lz-text: #18181b;
+  --lz-text-2: #3f3f46;
+  --lz-muted: #71717a;
+  --lz-faint: #a1a1aa;
+  --lz-accent: #e11d48;
+  --lz-link: #2563eb;
+  --lz-bg: #ffffff;
+  --lz-card-bg: #f4f4f5;
+  --lz-card-radius: 16px;
+  --lz-card-padding: 14px 18px;
+  --lz-surface: #ffffff;
+  --lz-surface-2: #fafafa;
+  --lz-hover: rgba(0, 0, 0, 0.05);
+  --lz-border: #e4e4e7;
+  --lz-border-strong: #d4d4d8;
+  --lz-radius: 12px;
+  --lz-radius-sm: 8px;
+  --lz-block-gap: 12px;
+  --lz-p-gap: 0.75em;
+
+  --lz-h1: 1.5em;
+  --lz-h2: 1.3em;
+  --lz-h3: 1.15em;
+  --lz-h4: 1em;
+  --lz-heading-weight: 600;
+  --lz-heading-color: var(--lz-text);
+  --lz-strong-weight: 600;
+
+  --lz-code-bg: #fafafa;
+  --lz-code-border: #e4e4e7;
+  --lz-code-header-bg: #f4f4f5;
+  --lz-code-header-color: #71717a;
+  --lz-code-radius: 10px;
+  --lz-code-size: 13px;
+  --lz-code-line-height: 1.6;
+  --lz-inline-code-bg: rgba(0, 0, 0, 0.06);
+  --lz-inline-code-color: #be123c;
+  --lz-inline-code-radius: 4px;
+
+  --lz-table-border: #e4e4e7;
+  --lz-table-head-bg: #f4f4f5;
+  --lz-table-stripe: #fafafa;
+  --lz-table-radius: 10px;
+  --lz-table-outer-border: 1px solid var(--lz-table-border);
+  --lz-table-cell-border: 1px solid var(--lz-table-border);
+  --lz-table-font-size: 14px;
+
+  --lz-quote-border: #d4d4d8;
+  --lz-quote-color: #52525b;
+  --lz-hr: #e4e4e7;
+  --lz-img-radius: 12px;
+
+  --lz-think-color: #71717a;
+  --lz-think-bg: transparent;
+  --lz-think-border: #e4e4e7;
+  --lz-think-body-size: 14px;
+
+  --lz-chip-bg: #e4e4e7;
+  --lz-chip-color: #52525b;
+  --lz-chip-hover-bg: #18181b;
+  --lz-chip-hover-color: #ffffff;
+
+  --lz-danger: #dc2626;
+  --lz-danger-bg: #fef2f2;
+  --lz-danger-border: #fecaca;
+  --lz-success: #16a34a;
+  --lz-badge-bg: rgba(24, 24, 27, 0.72);
+  --lz-badge-color: #fff;
+  --lz-skeleton: #e4e4e7;
+  --lz-skeleton-hi: #f4f4f5;
+}
+
+:root.dark .lz-skin,
+[data-theme="dark"] .lz-skin {
+  --lz-text: #e4e4e7;
+  --lz-text-2: #d4d4d8;
+  --lz-muted: #a1a1aa;
+  --lz-faint: #71717a;
+  --lz-link: #60a5fa;
+  --lz-bg: #18181b;
+  --lz-card-bg: #27272a;
+  --lz-surface: #1f1f22;
+  --lz-surface-2: #232326;
+  --lz-hover: rgba(255, 255, 255, 0.06);
+  --lz-border: #3f3f46;
+  --lz-border-strong: #52525b;
+  --lz-code-bg: #1e1e21;
+  --lz-code-border: #3f3f46;
+  --lz-code-header-bg: #27272a;
+  --lz-code-header-color: #a1a1aa;
+  --lz-inline-code-bg: rgba(255, 255, 255, 0.1);
+  --lz-inline-code-color: #fda4af;
+  --lz-table-border: #3f3f46;
+  --lz-table-head-bg: #27272a;
+  --lz-table-stripe: #222225;
+  --lz-quote-border: #52525b;
+  --lz-quote-color: #a1a1aa;
+  --lz-hr: #3f3f46;
+  --lz-think-color: #a1a1aa;
+  --lz-think-border: #3f3f46;
+  --lz-chip-bg: #3f3f46;
+  --lz-chip-color: #d4d4d8;
+  --lz-chip-hover-bg: #e4e4e7;
+  --lz-chip-hover-color: #18181b;
+  --lz-danger: #f87171;
+  --lz-danger-bg: rgba(220, 38, 38, 0.12);
+  --lz-danger-border: rgba(248, 113, 113, 0.35);
+  --lz-skeleton: #3f3f46;
+  --lz-skeleton-hi: #52525b;
+}
+

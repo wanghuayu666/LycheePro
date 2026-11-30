@@ -1,0 +1,17 @@
+node_modules/
+out/
+dist/
+release/
+coverage/
+*.log
+.DS_Store
+.env
+.env.*
+# 还原度回归与冒烟测试的输出（含真实对话内容和截图，不要提交）
+tests/fidelity/out/
+tests/fidelity/smoke/out/
+# 组件采集的临时输出
+tests/templates/out/
+
+# 发布说明（给本地 Agent，发布前删除）
+AGENT_PUBLISH_PROMPT.md

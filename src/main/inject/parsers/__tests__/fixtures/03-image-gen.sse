@@ -1,0 +1,90 @@
+: stream_start
+
+event: delta_encoding
+data: "v1"
+
+data: {"type":"resume_conversation_token","kind":"topic","token":"REDACTED","conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae"}
+
+data: {"type":"ads"}
+
+event: delta
+data: {"p":"","o":"add","v":{"message":{"id":"2a5b427f-ce46-4dd5-b10f-e6b074db9235","author":{"role":"user","name":null,"metadata":{}},"create_time":1795858392.326,"update_time":null,"content":{"content_type":"text","parts":["画一只猫"]},"status":"finished_successfully","end_turn":null,"weight":1,"metadata":{"turn_id":"71b5b2f9-39fa-51c7-92b5-2ee27a137131","request_id":"REDACTED","message_source":null,"turn_exchange_id":"REDACTED","working_turn_id":"27fb4c0c-5386-4f22-8016-62c3f6fd5527","model_switcher_deny":[]},"recipient":"all","channel":null},"conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae","error":null,"error_code":null},"c":0}
+
+event: delta
+data: {"v":{"message":{"id":"e0b014c0-fb13-4cb7-8d7d-39db4b0c0072","author":{"role":"system","name":null,"metadata":{}},"create_time":null,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"finished_successfully","end_turn":true,"weight":0,"metadata":{"rebase_system_message":true,"is_visually_hidden_from_conversation":true,"turn_id":"71b5b2f9-39fa-51c7-92b5-2ee27a137131","resolved_model_slug":"gpt-6","cot_version":"v5","request_id":"REDACTED","message_type":"next","turn_exchange_id":"REDACTED","working_turn_id":"27fb4c0c-5386-4f22-8016-62c3f6fd5527","model_slug":"gpt-6","default_model_slug":"auto","parent_id":"2a5b427f-ce46-4dd5-b10f-e6b074db9235","model_switcher_deny":[]},"recipient":"all","channel":null},"conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae","error":null,"error_code":null},"c":1}
+
+event: delta
+data: {"v":{"message":{"id":"a17f2976-0173-4abb-8a8d-ffbf23ec43b0","author":{"role":"system","name":null,"metadata":{}},"create_time":null,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"finished_successfully","end_turn":true,"weight":0,"metadata":{"rebase_developer_message":true,"is_visually_hidden_from_conversation":true,"turn_id":"71b5b2f9-39fa-51c7-92b5-2ee27a137131","resolved_model_slug":"gpt-6","cot_version":"v5","request_id":"REDACTED","message_type":"next","turn_exchange_id":"REDACTED","working_turn_id":"27fb4c0c-5386-4f22-8016-62c3f6fd5527","model_slug":"gpt-6","default_model_slug":"auto","parent_id":"e0b014c0-fb13-4cb7-8d7d-39db4b0c0072","model_switcher_deny":[]},"recipient":"all","channel":null},"conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae","error":null,"error_code":null},"c":2}
+
+event: delta
+data: {"v":{"message":{"id":"d417f71e-b759-478e-bc10-7fe839c139df","author":{"role":"system","name":null,"metadata":{}},"create_time":null,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"finished_successfully","end_turn":true,"weight":0,"metadata":{"is_visually_hidden_from_conversation":true,"turn_id":"71b5b2f9-39fa-51c7-92b5-2ee27a137131","resolved_model_slug":"gpt-6","cot_version":"v5","request_id":"REDACTED","message_type":"next","turn_exchange_id":"REDACTED","working_turn_id":"27fb4c0c-5386-4f22-8016-62c3f6fd5527","model_slug":"gpt-6","default_model_slug":"auto","parent_id":"a17f2976-0173-4abb-8a8d-ffbf23ec43b0","model_switcher_deny":[]},"recipient":"all","channel":null},"conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae","error":null,"error_code":null},"c":3}
+
+event: delta
+data: {"v":{"message":{"id":"4bf7ccc6-526f-43b9-bf45-5bf37020da43","author":{"role":"assistant","name":null,"metadata":{}},"create_time":null,"update_time":null,"content":{"content_type":"model_editable_context","model_set_context":"REDACTED","repository":null,"repo_summary":"REDACTED","structured_context":"REDACTED"},"status":"finished_successfully","end_turn":null,"weight":1,"metadata":{"is_visually_hidden_from_conversation":true,"turn_id":"71b5b2f9-39fa-51c7-92b5-2ee27a137131","resolved_model_slug":"gpt-6","search_result_groups":[],"cot_version":"v5","conversation_followup_suggestions_eligible":true,"request_id":"REDACTED","message_type":"next","turn_exchange_id":"REDACTED","working_turn_id":"27fb4c0c-5386-4f22-8016-62c3f6fd5527","model_slug":"gpt-6","default_model_slug":"auto","can_save":false,"parent_id":"d417f71e-b759-478e-bc10-7fe839c139df","model_switcher_deny":[]},"recipient":"all","channel":null},"conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae","error":null,"error_code":null},"c":4}
+
+event: delta
+data: {"v":{"message":{"id":"902d65c8-c848-46a0-acb4-57e1054d7be3","author":{"role":"system","name":null,"metadata":{}},"create_time":1795858393.857661,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"finished_successfully","end_turn":null,"weight":1,"metadata":{"is_visually_hidden_from_conversation":true,"turn_id":"71b5b2f9-39fa-51c7-92b5-2ee27a137131","resolved_model_slug":"gpt-6","cot_version":"v5","request_id":"REDACTED","message_type":"next","turn_exchange_id":"REDACTED","working_turn_id":"27fb4c0c-5386-4f22-8016-62c3f6fd5527","model_slug":"gpt-6","default_model_slug":"auto","parent_id":"4bf7ccc6-526f-43b9-bf45-5bf37020da43","model_switcher_deny":[]},"recipient":"all","channel":null},"conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae","error":null,"error_code":null},"c":5}
+
+event: delta
+data: {"v":{"message":{"id":"b8adb43b-9848-4be1-ae6b-b8c6bd2439dc","author":{"role":"system","name":null,"metadata":{}},"create_time":1795858393.8580713,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"finished_successfully","end_turn":null,"weight":1,"metadata":{"is_visually_hidden_from_conversation":true,"turn_id":"71b5b2f9-39fa-51c7-92b5-2ee27a137131","resolved_model_slug":"gpt-6","cot_version":"v5","request_id":"REDACTED","message_type":"next","turn_exchange_id":"REDACTED","working_turn_id":"27fb4c0c-5386-4f22-8016-62c3f6fd5527","model_slug":"gpt-6","default_model_slug":"auto","parent_id":"902d65c8-c848-46a0-acb4-57e1054d7be3","model_switcher_deny":[]},"recipient":"all","channel":null},"conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae","error":null,"error_code":null},"c":6}
+
+event: delta
+data: {"v":{"message":{"id":"eaa9052a-b42f-4b61-b9a3-b1a46fa697f0","author":{"role":"system","name":null,"metadata":{}},"create_time":null,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"finished_successfully","end_turn":true,"weight":0,"metadata":{"exclusive_key":"plugin_upsell","rebase_developer_message":false,"parent_id":"b8adb43b-9848-4be1-ae6b-b8c6bd2439dc","turn_id":"71b5b2f9-39fa-51c7-92b5-2ee27a137131","resolved_model_slug":"gpt-6","cot_version":"v5","request_id":"REDACTED","message_type":"next","turn_exchange_id":"REDACTED","working_turn_id":"27fb4c0c-5386-4f22-8016-62c3f6fd5527","model_slug":"gpt-6","default_model_slug":"auto","model_switcher_deny":[],"is_visually_hidden_from_conversation":true},"recipient":"all","channel":null},"conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae","error":null,"error_code":null},"c":7}
+
+event: delta
+data: {"v":{"message":{"id":"deb3a80a-0446-48de-a7b9-27e0dac17b00","author":{"role":"system","name":null,"metadata":{}},"create_time":null,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"finished_successfully","end_turn":null,"weight":1,"metadata":{"is_visually_hidden_from_conversation":true,"turn_id":"71b5b2f9-39fa-51c7-92b5-2ee27a137131","resolved_model_slug":"gpt-6","cot_version":"v5","request_id":"REDACTED","message_type":"next","turn_exchange_id":"REDACTED","working_turn_id":"27fb4c0c-5386-4f22-8016-62c3f6fd5527","model_slug":"gpt-6","default_model_slug":"auto","parent_id":"eaa9052a-b42f-4b61-b9a3-b1a46fa697f0","model_switcher_deny":[]},"recipient":"all","channel":null},"conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae","error":null,"error_code":null},"c":8}
+
+data: {"type":"message_marker","conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae","message_id":"b96b09ef-ca0f-4272-aa49-1e05ee8d27d3","marker":"user_visible_token","event":"first","server_request_to_marker_emitted_ms":2246.967346058227}
+
+event: delta
+data: {"v":{"message":{"id":"b96b09ef-ca0f-4272-aa49-1e05ee8d27d3","author":{"role":"assistant","name":null,"metadata":{}},"create_time":1795858394.201477,"update_time":null,"content":{"content_type":"code","language":"json","response_format_name":null,"text":""},"status":"in_progress","end_turn":null,"weight":1,"metadata":{"citations":[],"content_references":[],"resolved_model_slug":"gpt-6","cot_version":"v5","request_id":"REDACTED","message_type":"next","turn_exchange_id":"REDACTED","working_turn_id":"27fb4c0c-5386-4f22-8016-62c3f6fd5527","model_slug":"gpt-6","default_model_slug":"auto","parent_id":"deb3a80a-0446-48de-a7b9-27e0dac17b00","turn_id":"1327a420-4d9d-4de9-8d89-6c7099324a29","streaming_parent_id":"2a5b427f-ce46-4dd5-b10f-e6b074db9235","streaming_parent_revision":0,"model_switcher_deny":[]},"recipient":"t2uay3k.sj1i4kz","channel":"commentary"},"conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae","error":null,"error_code":null},"c":9}
+
+event: delta
+data: {"p":"/message/content/text","o":"append","v":"{\"size\":\"1024"}
+
+event: delta
+data: {"v":"x1024\",\"n\":1"}
+
+event: delta
+data: {"p":"","o":"patch","v":[{"p":"/message/content/text","o":"append","v":",\"transparent_background\":false}"},{"p":"/message/status","o":"replace","v":"finished_successfully"},{"p":"/message/end_turn","o":"replace","v":false},{"p":"/message/metadata","o":"append","v":{"is_complete":true,"finish_details":{"type":"stop","stop_tokens":"REDACTED"}}}]}
+
+event: delta
+data: {"v":[{"p":"/message/update_time","o":"replace","v":1795858395.1249437},{"p":"/message/metadata/image_gen_estimated_duration_ms","o":"add","v":45000}]}
+
+event: delta
+data: {"v":[{"p":"/message/update_time","o":"replace","v":1795858395.1525815},{"p":"/message/metadata/image_gen_estimated_duration_ms","o":"replace","v":18962}]}
+
+event: delta
+data: {"o":"add","v":{"message":{"id":"6bf1ad83-ff0f-44d6-8ba2-ceedc9bfd98c","author":{"role":"tool","name":"t2uay3k.sj1i4kz","metadata":{}},"create_time":1795858405.0515144,"update_time":null,"content":{"content_type":"multimodal_text","parts":[{"content_type":"image_asset_pointer","asset_pointer":"sediment://file_0000000050788206af0750413a58f3a2","mime_type":"image/png","size_bytes":2303830,"width":1448,"height":1086,"fovea":null,"metadata":{"dalle":{"gen_id":"a3e22b23-4ece-4dd4-9894-d5d6b6503a9e","prompt":"","seed":null,"parent_gen_id":null,"edit_op":null,"serialization_title":"DALL-E generation metadata"},"gizmo":null,"generation":{"gen_id":"a3e22b23-4ece-4dd4-9894-d5d6b6503a9e","generation_depth":1,"total_image_count":1,"gen_size":"smimage","gen_size_v2":"24","seed":null,"parent_gen_id":null,"height":1086,"width":1448,"transparent_background":false,"is_sticker":false,"is_purchasable":null,"purchase_hints":null,"serialization_title":"Image Generation metadata","orientation":"landscape","projection":"rectilinear","spritesheet":null,"animation":null,"selected_speed":null,"gif_speed_variants":null,"watermarked_gif_speed_variants":null},"segmentation":null,"container_pixel_height":1086,"container_pixel_width":1448,"emu_omit_glimpse_image":null,"emu_patches_override":null,"lpe_keep_patch_ijhw":null,"lpe_delta_encoding_channel":null,"sanitized":false,"asset_pointer_link":null,"watermarked_asset_pointer":null,"is_no_auth_placeholder":null}}]},"status":"finished_successfully","end_turn":null,"weight":0,"metadata":{"image_gen_title":"Wide-Eyed Tabby Kitten on a Cozy Blanket","turn_exchange_id":"REDACTED","working_turn_id":"27fb4c0c-5386-4f22-8016-62c3f6fd5527","permissions":[{"type":"notification","status":"requested","notification_channel_id":"image_gen","notification_channel_name":"ImageGen","notification_priority":4}],"citations":[],"content_references":[],"story_events":[],"resolved_model_slug":"gpt-6","cot_version":"v5","request_id":"REDACTED","message_type":"next","model_slug":"gpt-6","default_model_slug":"auto","parent_id":"b96b09ef-ca0f-4272-aa49-1e05ee8d27d3","turn_id":"1327a420-4d9d-4de9-8d89-6c7099324a29","streaming_parent_id":"b96b09ef-ca0f-4272-aa49-1e05ee8d27d3","streaming_parent_revision":0,"model_switcher_deny":[]},"recipient":"all","channel":"commentary"},"conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae","error":null,"error_code":null},"c":10}
+
+event: delta
+data: {"v":{"message":{"id":"51e92337-bee3-4622-9a9f-4074bd26b66c","author":{"role":"assistant","name":null,"metadata":{}},"create_time":1795858405.130082,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"in_progress","end_turn":false,"weight":1,"metadata":{"parent_id":"6bf1ad83-ff0f-44d6-8ba2-ceedc9bfd98c","turn_id":"1327a420-4d9d-4de9-8d89-6c7099324a29","is_visually_hidden_from_conversation":true,"model_switcher_deny":[]},"recipient":"all","channel":"final"},"conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae","error":null,"error_code":null},"c":11}
+
+data: {"type":"message_marker","conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae","message_id":"51e92337-bee3-4622-9a9f-4074bd26b66c","marker":"final_channel_token","event":"first"}
+
+event: delta
+data: {"o":"patch","v":[{"p":"/message/content/parts/0","o":"append","v":"🐱"},{"p":"/message/end_turn","o":"replace","v":null},{"p":"/message/metadata/is_visually_hidden_from_conversation","o":"remove"},{"p":"/message/metadata","o":"append","v":{"view_state":{},"request_id":"REDACTED","content_references":[],"cot_version":"v5","conversation_followup_suggestions_eligible":false,"message_type":"next","model_slug":"gpt-6","streaming_parent_id":"6bf1ad83-ff0f-44d6-8ba2-ceedc9bfd98c","turn_exchange_id":"REDACTED","resolved_model_slug":"gpt-6","default_model_slug":"auto","citations":[],"model_dil_v2":{"code":"DIL.render(__dil.jsx(()=>{const __dilConstants=DIL.useConstants();const __dilModelDataBindings=DIL.useAppData((appData)=>appData.opGenui?.modelDataBindings??{});return __dil.jsx(\"text\",null,__dilConstants[\"0\"]);},{\"key\":\"body:0\"}));","constants":{"0":"🐱"},"fallbackMarkdown":"🐱","fallbackMarkdownVersion":1,"appData":{"opGenui":{"componentResults":{},"interactionSurface":"mainline","modelDataBindings":{}}}},"streaming_parent_revision":0,"working_turn_id":"27fb4c0c-5386-4f22-8016-62c3f6fd5527"}}]}
+
+event: delta
+data: {"v":[{"p":"/message/content/parts/0","o":"append","v":" 好可爱的小猫咪！❤️"},{"p":"/message/metadata/model_dil_v2/constants","o":"append","v":{"0":"🐱 好可爱的小猫咪！❤️"}},{"p":"/message/metadata/model_dil_v2/fallbackMarkdown","o":"append","v":" 好可爱的小猫咪！❤️"}]}
+
+event: delta
+data: {"v":[{"p":"/message/status","o":"replace","v":"finished_successfully"},{"p":"/message/end_turn","o":"replace","v":true},{"p":"/message/metadata","o":"append","v":{"search_result_groups":[],"is_complete":true,"can_save":true,"finish_details":{"type":"stop","stop_tokens":"REDACTED"}}}]}
+
+data: {"type":"message_marker","conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae","message_id":"51e92337-bee3-4622-9a9f-4074bd26b66c","marker":"last_token","event":"last"}
+
+data: {"type":"title_generation","title":"画猫","conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae"}
+
+event: delta
+data: {"p":"/message/metadata/conversation_followup_suggestions_eligible","o":"replace","v":true}
+
+data: {"type":"server_ste_metadata","conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae"}
+
+data: {"type":"message_stream_complete","conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae"}
+
+data: {"type":"conversation_detail_metadata","conversation_id":"6b0a9fd8-e0f8-83e8-ae8f-4b93fd45a6ae"}
+
+data: {"type":"beacon_ui_response","beacon_id":"creative_writing_thinking_high_intent_banner","beacon_name":"Creative Writing Thinking High Intent Banner","show_timing":"immediate","ui_info":{"type":"beacon_banner_info","title":"Improve depth for stronger writing","description":"Upgrade to Plus and use increased reasoning to write compelling drafts.","informational_link":null,"icon_image_url":null,"icon_image_url_dark":null,"icon_image_size":"small","banner_position":"composer","banner_design":"default","dismiss_variant":"dismiss_on_send"},"action_items":[{"id":"creative_writing_thinking_high_intent_banner_get_plus","action_v2":{"promo_campaign_id":null,"upsell_context_id":"thinking","checkout_mode":null,"action_enum":"get_plus"},"text":"Get Plus","description":null,"type":"primary","icon_url":null}],"custom_fields":{}}
+
+data: [DONE]
+

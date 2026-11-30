@@ -1,0 +1,78 @@
+: stream_start
+
+event: delta_encoding
+data: "v1"
+
+data: {"type":"resume_conversation_token","kind":"topic","token":"REDACTED","conversation_id":"6b0a9cc6-7914-83ec-9b9a-92fdb3d3c6d5"}
+
+data: {"type":"ads"}
+
+event: delta
+data: {"p":"","o":"add","v":{"message":{"id":"8d7cd36c-1453-4f00-9594-406555e4f13d","author":{"role":"user","name":null,"metadata":{}},"create_time":1795857606,"update_time":null,"content":{"content_type":"text","parts":["用一句话介绍你自己"]},"status":"finished_successfully","end_turn":null,"weight":1,"metadata":{"turn_id":"c42e07c7-1032-5d4b-b358-f9da21db4cd9","request_id":"REDACTED","message_source":null,"turn_exchange_id":"REDACTED","working_turn_id":"9c8afa33-1834-47a3-8a19-d9d8fb37be74","model_switcher_deny":[]},"recipient":"all","channel":null},"conversation_id":"6b0a9cc6-7914-83ec-9b9a-92fdb3d3c6d5","error":null,"error_code":null},"c":0}
+
+event: delta
+data: {"v":{"message":{"id":"8928458c-559d-4798-8130-9efdb8b9ef4e","author":{"role":"system","name":null,"metadata":{}},"create_time":null,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"finished_successfully","end_turn":true,"weight":0,"metadata":{"rebase_system_message":true,"is_visually_hidden_from_conversation":true,"turn_id":"c42e07c7-1032-5d4b-b358-f9da21db4cd9","resolved_model_slug":"gpt-6","cot_version":"v5","request_id":"REDACTED","message_type":"next","turn_exchange_id":"REDACTED","working_turn_id":"9c8afa33-1834-47a3-8a19-d9d8fb37be74","model_slug":"gpt-6","default_model_slug":"auto","parent_id":"8d7cd36c-1453-4f00-9594-406555e4f13d","model_switcher_deny":[]},"recipient":"all","channel":null},"conversation_id":"6b0a9cc6-7914-83ec-9b9a-92fdb3d3c6d5","error":null,"error_code":null},"c":1}
+
+event: delta
+data: {"v":{"message":{"id":"2445882c-cb07-4708-b686-44279e9da61d","author":{"role":"system","name":null,"metadata":{}},"create_time":null,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"finished_successfully","end_turn":true,"weight":0,"metadata":{"rebase_developer_message":true,"is_visually_hidden_from_conversation":true,"turn_id":"c42e07c7-1032-5d4b-b358-f9da21db4cd9","resolved_model_slug":"gpt-6","cot_version":"v5","request_id":"REDACTED","message_type":"next","turn_exchange_id":"REDACTED","working_turn_id":"9c8afa33-1834-47a3-8a19-d9d8fb37be74","model_slug":"gpt-6","default_model_slug":"auto","parent_id":"8928458c-559d-4798-8130-9efdb8b9ef4e","model_switcher_deny":[]},"recipient":"all","channel":null},"conversation_id":"6b0a9cc6-7914-83ec-9b9a-92fdb3d3c6d5","error":null,"error_code":null},"c":2}
+
+event: delta
+data: {"v":{"message":{"id":"e5af758e-3f13-4976-b003-aa1c74ebabd9","author":{"role":"system","name":null,"metadata":{}},"create_time":null,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"finished_successfully","end_turn":true,"weight":0,"metadata":{"is_visually_hidden_from_conversation":true,"turn_id":"c42e07c7-1032-5d4b-b358-f9da21db4cd9","resolved_model_slug":"gpt-6","cot_version":"v5","request_id":"REDACTED","message_type":"next","turn_exchange_id":"REDACTED","working_turn_id":"9c8afa33-1834-47a3-8a19-d9d8fb37be74","model_slug":"gpt-6","default_model_slug":"auto","parent_id":"2445882c-cb07-4708-b686-44279e9da61d","model_switcher_deny":[]},"recipient":"all","channel":null},"conversation_id":"6b0a9cc6-7914-83ec-9b9a-92fdb3d3c6d5","error":null,"error_code":null},"c":3}
+
+event: delta
+data: {"v":{"message":{"id":"ab3c370f-8e91-419d-9de4-a8211f05b0ba","author":{"role":"assistant","name":null,"metadata":{}},"create_time":null,"update_time":null,"content":{"content_type":"model_editable_context","model_set_context":"REDACTED","repository":null,"repo_summary":"REDACTED","structured_context":"REDACTED"},"status":"finished_successfully","end_turn":null,"weight":1,"metadata":{"is_visually_hidden_from_conversation":true,"turn_id":"c42e07c7-1032-5d4b-b358-f9da21db4cd9","resolved_model_slug":"gpt-6","search_result_groups":[],"cot_version":"v5","conversation_followup_suggestions_eligible":true,"request_id":"REDACTED","message_type":"next","turn_exchange_id":"REDACTED","working_turn_id":"9c8afa33-1834-47a3-8a19-d9d8fb37be74","model_slug":"gpt-6","default_model_slug":"auto","can_save":false,"parent_id":"e5af758e-3f13-4976-b003-aa1c74ebabd9","model_switcher_deny":[]},"recipient":"all","channel":null},"conversation_id":"6b0a9cc6-7914-83ec-9b9a-92fdb3d3c6d5","error":null,"error_code":null},"c":4}
+
+event: delta
+data: {"v":{"message":{"id":"22511da1-1505-4a01-b61b-586e2c80cdfc","author":{"role":"system","name":null,"metadata":{}},"create_time":1795857607.2208,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"finished_successfully","end_turn":null,"weight":1,"metadata":{"is_visually_hidden_from_conversation":true,"turn_id":"c42e07c7-1032-5d4b-b358-f9da21db4cd9","resolved_model_slug":"gpt-6","cot_version":"v5","request_id":"REDACTED","message_type":"next","turn_exchange_id":"REDACTED","working_turn_id":"9c8afa33-1834-47a3-8a19-d9d8fb37be74","model_slug":"gpt-6","default_model_slug":"auto","parent_id":"ab3c370f-8e91-419d-9de4-a8211f05b0ba","model_switcher_deny":[]},"recipient":"all","channel":null},"conversation_id":"6b0a9cc6-7914-83ec-9b9a-92fdb3d3c6d5","error":null,"error_code":null},"c":5}
+
+event: delta
+data: {"v":{"message":{"id":"a60a82bd-00be-4bf8-80e8-058be9ebf972","author":{"role":"system","name":null,"metadata":{}},"create_time":1795857607.221344,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"finished_successfully","end_turn":null,"weight":1,"metadata":{"is_visually_hidden_from_conversation":true,"turn_id":"c42e07c7-1032-5d4b-b358-f9da21db4cd9","resolved_model_slug":"gpt-6","cot_version":"v5","request_id":"REDACTED","message_type":"next","turn_exchange_id":"REDACTED","working_turn_id":"9c8afa33-1834-47a3-8a19-d9d8fb37be74","model_slug":"gpt-6","default_model_slug":"auto","parent_id":"22511da1-1505-4a01-b61b-586e2c80cdfc","model_switcher_deny":[]},"recipient":"all","channel":null},"conversation_id":"6b0a9cc6-7914-83ec-9b9a-92fdb3d3c6d5","error":null,"error_code":null},"c":6}
+
+event: delta
+data: {"v":{"message":{"id":"037ed865-7f37-4f2f-b971-29707c98586f","author":{"role":"system","name":null,"metadata":{}},"create_time":null,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"finished_successfully","end_turn":true,"weight":0,"metadata":{"exclusive_key":"plugin_upsell","rebase_developer_message":false,"parent_id":"a60a82bd-00be-4bf8-80e8-058be9ebf972","turn_id":"c42e07c7-1032-5d4b-b358-f9da21db4cd9","resolved_model_slug":"gpt-6","cot_version":"v5","request_id":"REDACTED","message_type":"next","turn_exchange_id":"REDACTED","working_turn_id":"9c8afa33-1834-47a3-8a19-d9d8fb37be74","model_slug":"gpt-6","default_model_slug":"auto","model_switcher_deny":[],"is_visually_hidden_from_conversation":true},"recipient":"all","channel":null},"conversation_id":"6b0a9cc6-7914-83ec-9b9a-92fdb3d3c6d5","error":null,"error_code":null},"c":7}
+
+event: delta
+data: {"v":{"message":{"id":"2b4887bc-fa2c-4d3c-8cfd-4e9f60d83e00","author":{"role":"system","name":null,"metadata":{}},"create_time":null,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"finished_successfully","end_turn":null,"weight":1,"metadata":{"is_visually_hidden_from_conversation":true,"turn_id":"c42e07c7-1032-5d4b-b358-f9da21db4cd9","resolved_model_slug":"gpt-6","cot_version":"v5","request_id":"REDACTED","message_type":"next","turn_exchange_id":"REDACTED","working_turn_id":"9c8afa33-1834-47a3-8a19-d9d8fb37be74","model_slug":"gpt-6","default_model_slug":"auto","parent_id":"037ed865-7f37-4f2f-b971-29707c98586f","model_switcher_deny":[]},"recipient":"all","channel":null},"conversation_id":"6b0a9cc6-7914-83ec-9b9a-92fdb3d3c6d5","error":null,"error_code":null},"c":8}
+
+event: delta
+data: {"v":{"message":{"id":"5268f1b1-c8d4-405c-bfa9-ea9b59fb6cfb","author":{"role":"assistant","name":null,"metadata":{}},"create_time":1795857607.471832,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"in_progress","end_turn":false,"weight":1,"metadata":{"parent_id":"2b4887bc-fa2c-4d3c-8cfd-4e9f60d83e00","turn_id":"90c16357-e445-419e-9594-5204801b2ded","is_visually_hidden_from_conversation":true,"model_switcher_deny":[]},"recipient":"all","channel":"final"},"conversation_id":"6b0a9cc6-7914-83ec-9b9a-92fdb3d3c6d5","error":null,"error_code":null},"c":9}
+
+data: {"type":"message_marker","conversation_id":"6b0a9cc6-7914-83ec-9b9a-92fdb3d3c6d5","message_id":"5268f1b1-c8d4-405c-bfa9-ea9b59fb6cfb","marker":"user_visible_token","event":"first","server_request_to_marker_emitted_ms":1798.9666210487485}
+
+data: {"type":"message_marker","conversation_id":"6b0a9cc6-7914-83ec-9b9a-92fdb3d3c6d5","message_id":"5268f1b1-c8d4-405c-bfa9-ea9b59fb6cfb","marker":"final_channel_token","event":"first"}
+
+event: delta
+data: {"o":"patch","v":[{"p":"/message/content/parts/0","o":"append","v":"我是 ChatGPT"},{"p":"/message/end_turn","o":"replace","v":null},{"p":"/message/metadata/is_visually_hidden_from_conversation","o":"remove"},{"p":"/message/metadata","o":"append","v":{"message_type":"next","citations":[],"conversation_followup_suggestions_eligible":false,"content_references":[],"view_state":{},"streaming_parent_revision":0,"streaming_parent_id":"8d7cd36c-1453-4f00-9594-406555e4f13d","request_id":"REDACTED","model_dil_v2":{"code":"DIL.render(__dil.jsx(()=>{const __dilConstants=DIL.useConstants();const __dilModelDataBindings=DIL.useAppData((appData)=>appData.opGenui?.modelDataBindings??{});return __dil.jsx(\"text\",null,__dilConstants[\"0\"]);},{\"key\":\"body:0\"}));","constants":{"0":"我是 ChatGPT"},"fallbackMarkdown":"我是 ChatGPT","fallbackMarkdownVersion":1,"appData":{"opGenui":{"componentResults":{},"interactionSurface":"mainline","modelDataBindings":{}}}},"model_slug":"gpt-6","working_turn_id":"9c8afa33-1834-47a3-8a19-d9d8fb37be74","cot_version":"v5","turn_exchange_id":"REDACTED","resolved_model_slug":"gpt-6","default_model_slug":"auto"}}]}
+
+event: delta
+data: {"v":[{"p":"/message/content/parts/0","o":"append","v":"，由 OpenAI 开发的 GPT-6"},{"p":"/message/metadata/model_dil_v2/constants","o":"append","v":{"0":"我是 ChatGPT，由 OpenAI 开发的 GPT-6"}},{"p":"/message/metadata/model_dil_v2/fallbackMarkdown","o":"append","v":"，由 OpenAI 开发的 GPT-6"}]}
+
+event: delta
+data: {"v":[{"p":"/message/content/parts/0","o":"append","v":"，一个能思考、创作、编程、解决"},{"p":"/message/metadata/model_dil_v2/constants","o":"append","v":{"0":"我是 ChatGPT，由 OpenAI 开发的 GPT-6，一个能思考、创作、编程、解决"}},{"p":"/message/metadata/model_dil_v2/fallbackMarkdown","o":"append","v":"，一个能思考、创作、编程、解决"}]}
+
+event: delta
+data: {"v":[{"p":"/message/content/parts/0","o":"append","v":"问题并陪你探索新事物的 AI 助"},{"p":"/message/metadata/model_dil_v2/constants","o":"append","v":{"0":"我是 ChatGPT，由 OpenAI 开发的 GPT-6，一个能思考、创作、编程、解决问题并陪你探索新事物的 AI 助"}},{"p":"/message/metadata/model_dil_v2/fallbackMarkdown","o":"append","v":"问题并陪你探索新事物的 AI 助"}]}
+
+event: delta
+data: {"v":[{"p":"/message/content/parts/0","o":"append","v":"手。"},{"p":"/message/metadata/model_dil_v2/constants","o":"append","v":{"0":"我是 ChatGPT，由 OpenAI 开发的 GPT-6，一个能思考、创作、编程、解决问题并陪你探索新事物的 AI 助手。"}},{"p":"/message/metadata/model_dil_v2/fallbackMarkdown","o":"append","v":"手。"}]}
+
+event: delta
+data: {"v":[{"p":"/message/status","o":"replace","v":"finished_successfully"},{"p":"/message/end_turn","o":"replace","v":true},{"p":"/message/metadata","o":"append","v":{"search_result_groups":[],"finish_details":{"type":"stop","stop_tokens":"REDACTED"},"can_save":true,"is_complete":true}}]}
+
+data: {"type":"message_marker","conversation_id":"6b0a9cc6-7914-83ec-9b9a-92fdb3d3c6d5","message_id":"5268f1b1-c8d4-405c-bfa9-ea9b59fb6cfb","marker":"last_token","event":"last"}
+
+data: {"type":"title_generation","title":"自我介绍","conversation_id":"6b0a9cc6-7914-83ec-9b9a-92fdb3d3c6d5"}
+
+event: delta
+data: {"p":"/message/metadata/conversation_followup_suggestions_eligible","o":"replace","v":true}
+
+data: {"type":"title_generation","title":"自我介绍","conversation_id":"6b0a9cc6-7914-83ec-9b9a-92fdb3d3c6d5"}
+
+data: {"type":"server_ste_metadata","conversation_id":"6b0a9cc6-7914-83ec-9b9a-92fdb3d3c6d5"}
+
+data: {"type":"message_stream_complete","conversation_id":"6b0a9cc6-7914-83ec-9b9a-92fdb3d3c6d5"}
+
+data: {"type":"conversation_detail_metadata","conversation_id":"6b0a9cc6-7914-83ec-9b9a-92fdb3d3c6d5"}
+
+data: [DONE]
+

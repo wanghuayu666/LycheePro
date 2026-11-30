@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "note": "还原度回归提示词。platforms 省略 = 所有平台；expect 为期望出现的块类型（任一组满足即通过，仅作提示，最终以两张截图人工比对为准）；followUp = 在上一条同 id 的会话里续聊。",
+  "prompts": [
+    { "id": "draw-cat", "text": "画一只猫", "options": { "image": true }, "expect": [["image"]], "platforms": ["chatgpt", "gemini", "grok"] },
+    { "id": "draw-cat-svg", "text": "画一只猫（如果不能生成图片，就用 SVG 代码画）", "expect": [["image"], ["artifact"], ["markdown"]], "platforms": ["claude", "deepseek"] },
+    { "id": "a-share-chart", "text": "用柱状图展示最近一个交易日 A 股主要指数（上证指数、深证成指、创业板指、科创50）的涨跌幅，先联网查数据，再画图。", "options": { "search": true }, "expect": [["image"], ["artifact"], ["chart"], ["snapshot"], ["code"], ["markdown"]] },
+    { "id": "particles-html", "text": "写一个粒子特效的单文件 HTML（canvas 实现，粒子跟随鼠标、彩色连线），给出完整代码，能预览的话直接预览。", "expect": [["artifact"], ["markdown"]] },
+    { "id": "react-counter", "text": "用 React 写一个计数器组件（加、减、重置），做成可以直接预览的产物。", "expect": [["artifact"], ["markdown"]] },
+    { "id": "react-counter-step", "followUp": "react-counter", "text": "在上一个计数器基础上增加「步长」输入框，其余不变。", "expect": [["artifact"], ["markdown"]] },
+    { "id": "arch-mermaid", "text": "用 mermaid 画一个电商系统的微服务架构图（网关、用户、商品、订单、支付、库存、消息队列、数据库）。", "expect": [["markdown"], ["diagram"], ["artifact"]] },
+    { "id": "compare-table", "text": "用表格对比 Python、Go、Rust 在性能、学习曲线、生态、并发模型、典型场景五个维度上的差异。", "expect": [["markdown"]] },
+    { "id": "formula", "text": "推导一元二次方程 ax²+bx+c=0 的求根公式，每一步都用 LaTeX 公式写出来。", "expect": [["markdown"]] },
+    { "id": "long-code", "text": "用 TypeScript 写一个完整的 LRU 缓存实现：泛型、容量淘汰、TTL 过期、get/set/delete/has/clear，并附 vitest 单元测试，代码不少于 200 行。", "expect": [["markdown"], ["artifact"]] },
+    { "id": "news-search", "text": "联网搜索今天的科技新闻，列出 5 条头条，每条附来源链接。", "options": { "search": true }, "expect": [["search", "markdown"], ["citations", "markdown"], ["markdown"]] },
+    { "id": "image-recognition", "text": "这张图片里有什么？描述形状、颜色和文字。", "attachments": ["assets/shapes.png"], "expect": [["markdown"]] },
+    { "id": "deep-think", "text": "9.11 和 9.9 哪个大？请一步步仔细思考后回答。", "options": { "deepThink": true }, "expect": [["thinking", "markdown"], ["markdown"]] },
+    { "id": "svg-logo", "text": "直接输出一个荔枝主题的 SVG 图标（红色果皮、绿色叶子），并渲染出来。", "expect": [["artifact"], ["markdown"], ["diagram"]] },
+    { "id": "code-interpreter", "text": "用 Python 计算并画出 sin(x) 和 cos(x) 在 [0, 2π] 上的曲线（如果能运行代码就直接运行出图）。", "expect": [["tool", "image"], ["artifact"], ["markdown"]] },
+    { "id": "csv-file", "text": "生成一个包含 10 行示例员工数据（姓名、部门、入职日期、薪资）的 CSV 文件，提供下载。", "expect": [["file"], ["markdown"], ["artifact"]] },
+    { "id": "markdown-rich", "text": "写一篇 Markdown 示例文档：多级标题、有序/无序/嵌套列表、任务列表、引用、行内代码、链接、分割线和一个表格。", "expect": [["markdown"]] },
+    { "id": "echarts-option", "text": "给出一个 ECharts 的 option（JSON），展示最近 7 天的最高/最低气温折线图，并说明如何使用。", "expect": [["markdown"], ["chart"]] },
+    { "id": "translate-table", "text": "把「今天天气很好，我们去公园散步吧」翻译成英语、日语、法语、德语，用表格列出并标注读音。", "expect": [["markdown"]] },
+    { "id": "poem", "text": "写一首关于荔枝的七言绝句，再逐句解释用典。", "expect": [["markdown"]] },
+    { "id": "json-schema", "text": "输出一个 JSON Schema，描述包含姓名、邮箱、年龄、地址数组的用户对象，并给一个合法示例。", "expect": [["markdown"]] }
+  ]
+}

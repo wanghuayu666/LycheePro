@@ -1,0 +1,26 @@
+{
+  "sheets": [
+    {
+      "href": "https://www.gstatic.com/og/_/ss/k=og.qtm.PASuQAeCX5E.L.W.O/m=qcwid,qba,d_b_gm3,d_wi_gm3,d_lo_gm3/excm=qaaw,qadd,qaid,qein,qhaw,qhba,qhbr,qhch,qhga,qhid,qhin/d=1/ed=1/ct=zgms/rs=AA2YrTs194RwZN0XkZMsKDJ871h74bW-EA",
+      "fetched": true,
+      "n": 376
+    }
+  ],
+  "context": [
+    ".enable-extended-and-xl-grid :where(:scope) > :not(#_) { max-width: 708px; margin-inline: auto; }",
+    ".enable-extended-and-xl-grid :where(:scope) > :not(#_) { padding-inline: var(--gem-sys-spacing--xxl); }",
+    ".enable-lr26-markdown-styling :where(:scope) p:not(learning-immersive-panel *),:host-context(.enable-lr26-markdown-styling) :where(:scope) p:not(learning-immersive-panel *),:host-context(.luminous-ui) :where(:scope) p:not(learning-immersive-panel *) { margin-top: 0px; margin-bottom: 0px; }",
+    ".enable-lr26-markdown-styling :where(:scope) a:not(.avoid-markdown),:host-context(.enable-lr26-markdown-styling) :where(:scope) a:not(.avoid-markdown),:host-context(.luminous-ui) :where(:scope) a:not(.avoid-markdown) { color: var(--gem-markdown-link-color,var(--gem-sys-color--on-surface)); }",
+    "chat-app.enable-lr26-markdown-styling a { color: var(--lumi-sys-color--on-surface); text-decoration-style: dotted; text-decoration-skip-ink: none; text-decoration-thickness: auto; text-underline-offset: }",
+    "chat-app.enable-lr26-markdown-styling a:where(body.enable-lm-fast-follows chat-app.enable-lr26-markdown-styling a) { text-decoration-thickness: 0.08em; text-underline-offset: 0.23em; text-underline-position: auto; }"
+  ],
+  "dropped": 5645,
+  "kept": 70,
+  "fonts": [
+    "Google Sans",
+    "Google Sans Flex"
+  ],
+  "vars": 74,
+  "darkVars": 13,
+  "layers": []
+}
