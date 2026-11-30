@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/images/logo.png" width="96" alt="荔枝Pro" />
+  <img src="docs/images/logo.png" width="96" alt="荔枝Pro LycheePro" />
 </p>
 
-<h1 align="center">荔枝Pro</h1>
+<h1 align="center">荔枝Pro · LycheePro</h1>
 
 <p align="center">多网页 AI 账号聚合 · 本地 Agent 执行 · 原样还原多模态回复的桌面应用（macOS / Windows）</p>
 
@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/Electron-45-47848F" alt="Electron 45" />
 </p>
 
-**荔枝Pro** 是 [Web AI Router](https://github.com/wanghuayu666/Web-AI-Router) 的升级版：一个开源、本地优先（Local-First）的桌面应用。它把你登录的多个网页版大模型（ChatGPT、Claude、Gemini、Grok、DeepSeek）汇聚到一个窗口里对话，并与本地或局域网里的执行 Agent 打通，实现 **「网页 AI 规划决策 → 执行 Agent 真实落地 → 网页 AI 自动验收交付」** 的完整闭环。不需要浏览器扩展，不需要 Python，没有第三方云端中转，所有数据留在本机。
+**荔枝Pro** 是 [Web AI Router](https://github.com/wanghuayu666/Web-AI-Router) 的升级版：App界面是基于[BotArk](https://github.com/qybaihe/botark)魔改而来。它把你登录的多个网页版大模型（ChatGPT、Claude、Gemini、Grok、DeepSeek）汇聚到一个窗口里对话，并与本地或局域网里的执行 Agent 打通，实现 **「网页 AI 规划决策 → 执行 Agent 真实落地 → 网页 AI 自动验收交付」** 的完整闭环。不需要浏览器扩展，不需要 Python，没有第三方云端中转，所有数据留在本机。
 
 ![荔枝Pro 主界面](docs/images/screenshot.png)
 
@@ -55,8 +55,8 @@
 
 到 [Releases](../../releases) 下载对应系统的安装包：
 
-- **macOS**：`LizhiPro-<版本>-mac-arm64.dmg`（Apple 芯片）或 `-mac-x64.dmg`（Intel）。目前未签名，首次打开请在「访达」里右键 →「打开」，或在 系统设置 → 隐私与安全性 里点「仍要打开」。
-- **Windows**：`LizhiPro-<版本>-win-x64.exe`（安装版）或 `-win-portable.exe`（免安装）。若 SmartScreen 拦截，点「更多信息」→「仍要运行」。
+- **macOS**：`LycheePro-<版本>-mac-arm64.dmg`（Apple 芯片）或 `-mac-x64.dmg`（Intel）。目前未签名，首次打开请在「访达」里右键 →「打开」，或在 系统设置 → 隐私与安全性 里点「仍要打开」。
+- **Windows**：`LycheePro-<版本>-win-x64.exe`（安装版）或 `-win-portable.exe`（免安装）。若 SmartScreen 拦截，点「更多信息」→「仍要运行」。
 
 首次启动后：
 1. 左侧「账号」里点平台旁的「＋」添加账号，在打开的原网页里登录。
