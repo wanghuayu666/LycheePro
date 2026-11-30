@@ -3,7 +3,7 @@ module.exports = {
   appId: 'app.lizhi.pro',
   productName: '荔枝Pro',
   // 安装包文件名只用 ASCII，避免 CI 与下载链接里的中文编码问题
-  artifactName: 'LizhiPro-${version}-${os}-${arch}.${ext}',
+  artifactName: 'LycheePro-${version}-${os}-${arch}.${ext}',
   directories: { output: 'dist', buildResources: 'build' },
   files: ['out/**/*', 'package.json'],
   npmRebuild: false,
@@ -31,6 +31,6 @@ module.exports = {
     allowToChangeInstallationDirectory: true,
     shortcutName: '荔枝Pro'
   },
-  portable: { artifactName: 'LizhiPro-${version}-win-portable.${ext}' },
+  portable: { artifactName: 'LycheePro-${version}-win-portable.${ext}' },
   publish: null
 }
