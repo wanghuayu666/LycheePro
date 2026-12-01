@@ -24,7 +24,7 @@ export function SettingsView() {
   const nav: NavItem[] = [
     { id: 'agents', label: '执行 Agent', icon: Bot, count: agentCount },
     { id: 'accounts', label: '网页 AI 账号', icon: Globe, count: accountCount },
-    { id: 'proxy', label: '代理池', icon: Server },
+    { id: 'proxy', label: '代理 / 时区 / 语言', icon: Server },
     { id: 'general', label: '常规与安全', icon: Settings },
     { id: 'about', label: '关于荔枝Pro', icon: Info }
   ]

@@ -17,7 +17,7 @@ import { IconButton } from '@/ui/IconButton'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/ui/Menu'
 import { StatusDot, type ConnectionStatus } from '@/ui/Status'
 import { WebAiList } from './WebAiList'
-import { groupByDay, msToMidnight } from './dayGroups'
+import { groupByDay, msToMidnight, parseTodayOpen } from './dayGroups'
 
 /* ------------------------------------------------------------------ 分区（可折叠，状态存 localStorage） */
 
@@ -53,20 +53,20 @@ function useSectionOpen(id: SectionId): [boolean, () => void] {
 function SectionHeader({ id, label, count, summary, title, open, onToggle, children }: { id: string; label: string; count?: number; summary?: string; title?: string; open: boolean; onToggle: () => void; children?: ReactNode }) {
   const tail = count == null ? (!open && summary ? summary : '') : !open && summary ? `${count} · ${summary}` : String(count)
   return (
-    <div className="flex h-7 items-center gap-1.5 pr-1 pl-0.5">
+    <div className="flex h-8 items-center gap-1.5 pr-1 pl-0.5">
       <h2 className="min-w-0 flex-1" title={title}>
         <button
           type="button"
           aria-expanded={open}
           aria-controls={id}
           onClick={onToggle}
-          className="press flex h-7 w-full min-w-0 items-center gap-1 rounded-lg pr-1.5 pl-0 text-left text-[12px] font-semibold tracking-[0.02em] text-ink-secondary hover:text-ink"
+          className="press flex h-8 w-full min-w-0 items-center gap-1 rounded-lg pr-1.5 pl-0 text-left text-ink hover:bg-hover"
         >
           <span className="grid size-4 shrink-0 place-items-center">
-            <ChevronRight aria-hidden className={cn('size-3 text-ink-muted transition-transform duration-150', open && 'rotate-90')} />
+            <ChevronRight aria-hidden className={cn('size-3.5 text-ink-secondary transition-transform duration-150', open && 'rotate-90')} />
           </span>
-          <span className="min-w-0 truncate">{label}</span>
-          {tail && <span className="ml-auto shrink-0 pl-2 font-medium tabular-nums text-ink-secondary">{tail}</span>}
+          <span className="min-w-0 truncate text-[15px] leading-5 font-semibold">{label}</span>
+          {tail && <span className="ml-auto shrink-0 pl-2 text-[12px] font-medium tabular-nums text-ink-secondary">{tail}</span>}
           {title && <span className="sr-only">{`（${title}）`}</span>}
         </button>
       </h2>
@@ -239,7 +239,7 @@ function ConversationRow({ c, active, pinned, onDelete }: { c: LzConversation; a
           onBlur={commit}
           onKeyDown={onKey}
           aria-label="会话名称"
-          className="m-1 min-w-0 flex-1 rounded-md border border-line-strong bg-surface px-1.5 py-0.5 text-[14px] text-ink outline-none"
+          className="m-1 min-w-0 flex-1 rounded-md border border-line-strong bg-surface px-1.5 py-0.5 text-[13px] text-ink outline-none"
         />
       ) : (
         <button
@@ -256,7 +256,7 @@ function ConversationRow({ c, active, pinned, onDelete }: { c: LzConversation; a
           className="press flex min-h-[34px] min-w-0 flex-1 items-center gap-1.5 py-1.5 pl-2 text-left"
         >
           {pinned && <Pin aria-label="已置顶" className="size-3 shrink-0 text-ink-secondary" />}
-          <span className={cn('min-w-0 flex-1 truncate text-[14px] leading-5', active ? 'font-medium text-ink' : 'text-ink-secondary')}>{c.title || '新会话'}</span>
+          <span className={cn('min-w-0 flex-1 truncate text-[13px] leading-5', active ? 'font-medium text-ink' : 'text-ink-secondary')}>{c.title || '新会话'}</span>
           <span className="shrink-0 pr-1 text-[12px] text-ink-secondary tabular-nums group-hover/conv:hidden">{formatRelative(c.updatedAt)}</span>
         </button>
       )}
@@ -297,6 +297,23 @@ function ConversationRow({ c, active, pinned, onDelete }: { c: LzConversation; a
 /** 展开过的日期（本次运行内记住；重启后恢复默认折叠） */
 const openDays = new Set<string>()
 
+/** 「今天」组展开状态：默认展开，存 localStorage（重启后保持）；新会话 / 新消息不会自动展开 */
+const TODAY_OPEN_KEY = 'lizhi.sidebar.todayOpen'
+function readTodayOpen(): boolean {
+  try {
+    return parseTodayOpen(localStorage.getItem(TODAY_OPEN_KEY))
+  } catch {
+    return true
+  }
+}
+function writeTodayOpen(open: boolean): void {
+  try {
+    localStorage.setItem(TODAY_OPEN_KEY, open ? '1' : '0')
+  } catch {
+    /* 存不下就只在本次运行内记住 */
+  }
+}
+
 function useNow(): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -331,21 +348,43 @@ function ConversationList({ query }: { query: string }) {
     else openDays.add(k)
     bump((n) => n + 1)
   }
-  const anyClosed = grouped.days.some((d) => !dayOpen(d.key))
+  const [todayOpenRaw, setTodayOpenRaw] = useState(readTodayOpen)
+  const todayOpen = !!q || todayOpenRaw
+  const setTodayOpen = (v: boolean) => {
+    setTodayOpenRaw(v)
+    writeTodayOpen(v)
+  }
+  const anyClosed = (grouped.today.length > 0 && !todayOpen) || grouped.days.some((d) => !dayOpen(d.key))
+  // 「全部折叠 / 展开」包含「今天」；「置顶」不折叠
   const setAll = (open: boolean) => {
     openDays.clear()
     if (open) for (const d of grouped.days) openDays.add(d.key)
     else if (activeDay) openDays.add(`!${activeDay}`)
+    if (grouped.today.length > 0) setTodayOpen(open)
     bump((n) => n + 1)
   }
   const row = (c: LzConversation) => <ConversationRow key={c.id} c={c} active={view === 'chat' && c.id === activeId} pinned={isPinned(c)} onDelete={setDeleting} />
   const [open, toggleOpen] = useSectionOpen('convs')
-  const sub = (label: string) => <li className="px-2 pt-2 pb-1 text-[12px] text-ink-secondary">{label}</li>
+  /** 日期组标题：14px 半粗、比会话条目深一级；上方多留一点白 */
+  const dayHead = (key: string, label: string, count: number, dOpen: boolean, onToggle: () => void) => (
+    <button
+      type="button"
+      aria-expanded={dOpen}
+      aria-label={`${dOpen ? '折叠' : '展开'} ${label}（${count} 个会话）`}
+      onClick={onToggle}
+      data-day={key}
+      className="press mt-1.5 flex h-7 items-center gap-1 rounded-lg pr-2 pl-2 text-left text-ink hover:bg-hover"
+    >
+      <span className="min-w-0 flex-1 truncate text-[14px] leading-5 font-semibold">{label}</span>
+      <span className="shrink-0 text-[12px] text-ink-secondary tabular-nums">{count}</span>
+      <ChevronRight aria-hidden className={cn('size-3.5 shrink-0 text-ink-secondary transition-transform duration-150', dOpen && 'rotate-90')} />
+    </button>
+  )
 
   return (
     <section aria-label="会话">
       <SectionHeader id="lz-sb-convs" label="会话" count={conversations.length} summary={`今天 ${grouped.today.length}`} title={`${conversations.length} 个会话，今天 ${grouped.today.length} 个`} open={open || !!q} onToggle={toggleOpen}>
-        {(open || !!q) && grouped.days.length > 0 && !q && (
+        {(open || !!q) && grouped.days.length + (grouped.today.length > 0 ? 1 : 0) > 0 && !q && (
           <button
             type="button"
             title={anyClosed ? '全部展开' : '全部折叠'}
@@ -359,24 +398,27 @@ function ConversationList({ query }: { query: string }) {
       </SectionHeader>
       {(open || !!q) && (
         <ul id="lz-sb-convs" className="flex flex-col gap-px">
-          {grouped.pinned.length > 0 && sub('置顶')}
-          {grouped.pinned.map(row)}
-          {grouped.today.length > 0 && sub('今天')}
-          {grouped.today.map(row)}
+          {grouped.pinned.length > 0 && (
+            <li className="flex flex-col gap-px">
+              {/* 置顶不折叠、始终展开 */}
+              <div className="mt-1.5 flex h-7 items-center gap-1 pr-2 pl-2 text-ink">
+                <span className="min-w-0 flex-1 truncate text-[14px] leading-5 font-semibold">置顶</span>
+                <span className="shrink-0 text-[12px] text-ink-secondary tabular-nums">{grouped.pinned.length}</span>
+              </div>
+              <ul className="flex flex-col gap-px">{grouped.pinned.map(row)}</ul>
+            </li>
+          )}
+          {grouped.today.length > 0 && (
+            <li className="flex flex-col gap-px">
+              {dayHead('today', '今天', grouped.today.length, todayOpen, () => setTodayOpen(!todayOpenRaw))}
+              {todayOpen && <ul className="flex flex-col gap-px">{grouped.today.map(row)}</ul>}
+            </li>
+          )}
           {grouped.days.map((d) => {
             const dOpen = dayOpen(d.key)
             return (
               <li key={d.key} className="flex flex-col gap-px">
-                <button
-                  type="button"
-                  aria-expanded={dOpen}
-                  onClick={() => toggleDay(d.key)}
-                  className="press flex h-7 items-center gap-1 rounded-lg pr-2 pl-2 text-left text-ink-secondary hover:bg-hover hover:text-ink"
-                >
-                  <span className="min-w-0 flex-1 truncate text-[12px]">{d.label}</span>
-                  <span className="shrink-0 text-[12px] tabular-nums">{d.items.length}</span>
-                  <ChevronRight aria-hidden className={cn('size-3 shrink-0 text-ink-muted transition-transform duration-150', dOpen && 'rotate-90')} />
-                </button>
+                {dayHead(d.key, d.label, d.items.length, dOpen, () => toggleDay(d.key))}
                 {dOpen && <ul className="flex flex-col gap-px">{d.items.map(row)}</ul>}
               </li>
             )
@@ -488,7 +530,7 @@ const SidebarBody = memo(function SidebarBody() {
             </div>
           </div>
           <div className="no-drag min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pt-3.5 pb-2">
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-2">
               <AccountsSection />
               <AgentsSection />
               <ConversationList query={query} />

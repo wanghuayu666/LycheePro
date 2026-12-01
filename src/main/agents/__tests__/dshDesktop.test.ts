@@ -32,13 +32,13 @@ describe('协作前言跟随输入框选择', () => {
   const list = [ag('d', 'DeepSeek Harness', true), ag('h', 'Hermes')]
   it('选定 Hermes 时只列出 Hermes', () => {
     const p = buildCollabPreamble(list, [], { kind: 'agent', agentId: 'h' })
-    expect(p).toContain('`Hermes`')
-    expect(p).not.toContain('`DeepSeek Harness`')
-    expect(p).toContain('用户已指定由「Hermes」执行')
+    expect(p).toContain('「Hermes」')
+    expect(p).not.toContain('DeepSeek Harness')
+    expect(p).toContain('任务都交给「Hermes」')
   })
   it('自动时列出全部并标默认', () => {
     const p = buildCollabPreamble(list, [], { kind: 'auto' })
-    expect(p).toContain('`Hermes`')
+    expect(p).toContain('「Hermes」')
     expect(p).toContain('默认')
   })
   it('变更说明', () => {

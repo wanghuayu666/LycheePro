@@ -1,5 +1,5 @@
 /**
- * 会话按日期收纳（纯函数，可单测）：置顶在最上；今天的平铺；之前每天一组（按最后一次消息的日期）。
+ * 会话按日期收纳（纯函数，可单测）：置顶在最上；今天一组（可折叠，默认展开）；之前每天一组（按最后一次消息的日期）。
  */
 export interface DayGroup<T> {
   /** YYYY-MM-DD（本地日期） */
@@ -37,7 +37,7 @@ export function groupByDay<T extends { id: string; updatedAt: number }>(
       continue
     }
     const k = dayKey(c.updatedAt)
-    // 今天（以及时钟偏差导致的「未来」）平铺
+    // 今天（以及时钟偏差导致的「未来」）归入「今天」组
     if (k >= today) {
       out.today.push(c)
       continue
@@ -60,4 +60,9 @@ export function msToMidnight(now: number): number {
   const d = new Date(now)
   d.setHours(24, 0, 0, 0)
   return d.getTime() - now + 50
+}
+
+/** 「今天」组展开状态（localStorage 原值）：只有明确存了 "0" 才是收起，其它（没存过 / 损坏）都按默认展开 */
+export function parseTodayOpen(raw: string | null | undefined): boolean {
+  return raw !== '0'
 }

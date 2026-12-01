@@ -1,4 +1,5 @@
 import { mkdtempSync } from 'node:fs'
+import { SendPacer } from '../pacing'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -82,7 +83,8 @@ function setup() {
     preamble: () => '',
     agentNotice: () => '',
     agentNames: () => [],
-    hub: hub as never
+    hub: hub as never,
+    pacer: new SendPacer(undefined, undefined, true)
   })
   hub.svc = svc
   return { svc, hub, statuses }

@@ -8,8 +8,8 @@ export interface Range {
   max: number
 }
 
-export const SIDEBAR_WIDTH = { default: 288, min: 240, max: 480, collapsed: 68 } as const
-export const TASK_CENTER_WIDTH = { default: 420, min: 300, max: 720, collapsed: 52, maxWindowRatio: 0.5 } as const
+export const SIDEBAR_WIDTH = { default: 305, min: 240, max: 480, collapsed: 68 } as const
+export const TASK_CENTER_WIDTH = { default: 304, min: 300, max: 720, collapsed: 52, maxWindowRatio: 0.5 } as const
 /** 中间主区最小宽度 */
 export const MAIN_MIN_WIDTH = 480
 /** 键盘步进：←/→ 每次 16px，按住 Shift 每次 64px */
@@ -19,7 +19,7 @@ export const KEY_STEP_LARGE = 64
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
 const valid = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
-/** 侧栏偏好宽度夹到 240–480；非法值用默认 288 */
+/** 侧栏偏好宽度夹到 240–480；非法值用默认 305 */
 export function clampSidebarWidth(w: unknown): number {
   return valid(w) ? Math.round(clamp(w, SIDEBAR_WIDTH.min, SIDEBAR_WIDTH.max)) : SIDEBAR_WIDTH.default
 }
@@ -30,7 +30,7 @@ export function taskCenterMax(windowWidth: number): number {
   return Math.max(TASK_CENTER_WIDTH.min, Math.min(TASK_CENTER_WIDTH.max, byWindow))
 }
 
-/** 任务中心偏好宽度夹到 300–min(720, 窗口 50%)；非法值用默认 420 */
+/** 任务中心偏好宽度夹到 300–min(720, 窗口 50%)；非法值用默认 304 */
 export function clampTaskCenterWidth(w: unknown, windowWidth: number): number {
   const v = valid(w) ? w : TASK_CENTER_WIDTH.default
   return Math.round(clamp(v, TASK_CENTER_WIDTH.min, taskCenterMax(windowWidth)))
@@ -61,7 +61,7 @@ export interface LayoutResult {
  * 窗口实在太窄时两栏停在最小值，主区只能少于 480。
  */
 export function layoutPanels(i: LayoutInput): LayoutResult {
-  const win = valid(i.windowWidth) && i.windowWidth > 0 ? i.windowWidth : 1440
+  const win = valid(i.windowWidth) && i.windowWidth > 0 ? i.windowWidth : 1412
   const sidebarOpen = !i.sidebarCollapsed
   const taskOpen = i.taskCenterVisible && i.taskCenterOpen
   let s = sidebarOpen ? clampSidebarWidth(i.sidebarWidth) : SIDEBAR_WIDTH.collapsed

@@ -1,12 +1,14 @@
 /**
  * 右栏「任务中心」：
- *   - 展开：标题栏（标题 · 摘要 · 本会话/全部 · 停止全部 · 收起）→ 状态筛选（独占一行、四段等分）→ 任务列表（失败行带原因和「重试」）→ 下方选中任务的详情
- *     （目标、执行过程、回传原文）；没选任务时底部留空（执行 Agent 状态看侧栏，所选 Agent 失效的提示在输入框）。
+ *   - 展开：标题栏（标题 · 摘要 · 本会话/全部 · 停止全部 · 收起）→ 状态筛选（独占一行、四段等分）→ 任务列表（手风琴，唯一滚动区）→ 底部常驻栏（不滚动）：
+ *     点任务行在行下展开详情（失败原因 / 目标 / 步骤 / 验收 / 执行过程 / 总结 / 回传原文 / 取消·重试），再点折叠；
+ *     同时只展开一条（展开项 = useTasks.selectedTaskId），展开的行吸顶；失败 / 取消行默认折叠，行上只留徽标 + 图标式重试。
+ *     底部栏：左边时间（选中任务的，或当前列表里最近结束的），右边「在对话中定位」（未选中时灰色禁用）。
  *   - 收起：窄栏（打开按钮 + 任务数、任务列表入口、执行 Agent 头像与在线状态）。
  */
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Check, ChevronRight, Copy, List, Octagon, PanelRight, RotateCcw, Square } from 'lucide-react'
-import type { LzMessage, LzTask, TaskStatus } from '@shared/types'
+import type { LzMessage, LzTask } from '@shared/types'
 import { lz } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
 import { formatFullTime, formatRelative } from '@/lib/format'
@@ -21,6 +23,8 @@ import { ConfirmDialog } from '@/ui/Dialog'
 import { IconButton } from '@/ui/IconButton'
 import { StatusDot } from '@/ui/Status'
 import { relayInfo, TaskStatusBadge, TaskStatusIcon, TaskSteps, taskElapsed } from './taskParts'
+import { EXPAND_MS, isLiveStatus, matchesFilter, nextExpanded, revealView, rowView, scrollPlan, type StatusFilter } from './accordion'
+import { footerView, locateTitle } from './footer'
 
 const EMPTY_MESSAGES: LzMessage[] = []
 
@@ -34,15 +38,6 @@ function useTicker(active: boolean) {
   }, [active])
 }
 
-const isLiveStatus = (s: TaskStatus) => s === 'running' || s === 'queued' || s === 'waiting_approval'
-
-/** 失败原因：任务总结，或最后一个出错步骤 */
-function failReason(t: LzTask): string {
-  if (t.status !== 'failed') return ''
-  if (t.summary) return t.summary
-  const step = [...t.log].reverse().find((s) => s.status === 'error')
-  return step ? step.text || step.title || '' : ''
-}
 
 /**
  * 胶囊分段（筛选用，选中项为中性填充；只有顶栏「对话|原网页」用绿色）。
@@ -83,60 +78,90 @@ function Seg<T extends string>({ value, onChange, options, label, stretch, class
   )
 }
 
-function TaskRow({ task, selected, onOpen }: { task: LzTask; selected: boolean; onOpen: () => void }) {
+/**
+ * 展开 / 收起动画：grid-template-rows 0fr ↔ 1fr（约 150ms）；收起动画结束后才卸载详情。
+ * 返回 [是否挂载详情, 是否处于展开高度]。
+ */
+function useExpandAnim(expanded: boolean): [boolean, boolean] {
+  const [mounted, setMounted] = useState(expanded)
+  const [shown, setShown] = useState(expanded)
+  useEffect(() => {
+    if (expanded) {
+      setMounted(true)
+      const raf = requestAnimationFrame(() => setShown(true))
+      return () => cancelAnimationFrame(raf)
+    }
+    setShown(false)
+    const t = setTimeout(() => setMounted(false), EXPAND_MS + 30)
+    return () => clearTimeout(t)
+  }, [expanded])
+  return [mounted, shown]
+}
+
+function TaskRow({ task, expandedId, onToggle }: { task: LzTask; expandedId: string | null; onToggle: () => void }) {
   const agent = useAgents((s) => s.agents.find((a) => a.id === task.agentId))
   const [busy, setBusy] = useState(false)
   const elapsed = taskElapsed(task)
-  const reason = failReason(task)
-  const live = isLiveStatus(task.status)
+  const view = rowView(task, expandedId)
+  const [mounted, shown] = useExpandAnim(view.expanded)
+  const detailId = `lz-task-detail-${task.id}`
   const act = (fn: () => Promise<void> | undefined) => {
     setBusy(true)
     void Promise.resolve(fn()).finally(() => setBusy(false))
   }
   return (
-    <li className={cn('relative rounded-xl', selected ? 'bg-active' : 'hover:bg-hover')}>
-      <div className="flex items-start gap-2.5 px-2 py-[7px]">
-        <button type="button" onClick={onOpen} aria-current={selected || undefined} className="press flex min-w-0 flex-1 items-start gap-2.5 rounded-lg text-left before:absolute before:inset-0 before:rounded-xl">
-          <TaskStatusIcon status={task.status} className="mt-0.5" />
-          <span className="min-w-0 flex-1">
-            <span className="flex min-w-0 items-center gap-1.5">
-              <span className="min-w-0 truncate text-[14px] font-semibold text-ink" title={task.title}>
-                {task.title}
+    <li data-task-row={task.id} className="relative">
+      {/* 行头：展开时吸顶（不透明底 + 选中色叠在上面） */}
+      <div className={cn('rounded-xl', view.sticky && 'sticky top-0 z-[2] bg-surface shadow-[0_1px_0_var(--color-line)]')}>
+        <div className={cn('relative flex items-start gap-2.5 rounded-xl px-2 py-[7px]', view.expanded ? 'bg-active' : 'hover:bg-hover')}>
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={view.expanded}
+            aria-controls={detailId}
+            className="press flex min-w-0 flex-1 items-start gap-2.5 rounded-lg text-left before:absolute before:inset-0 before:rounded-xl"
+          >
+            <TaskStatusIcon status={task.status} className="mt-0.5" />
+            <span className="min-w-0 flex-1">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="min-w-0 truncate text-[14px] font-semibold text-ink" title={task.title}>
+                  {task.title}
+                </span>
+                {task.code && <span className="shrink-0 rounded-md bg-sunken px-1.5 py-1 font-mono text-[12px] leading-none tracking-[0.02em] text-ink-secondary tabular-nums">{task.code}</span>}
               </span>
-              {task.code && <span className="shrink-0 rounded-md bg-sunken px-1.5 py-1 font-mono text-[12px] leading-none tracking-[0.02em] text-ink-secondary tabular-nums">{task.code}</span>}
-            </span>
-            <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px] leading-[1.4] text-ink-secondary tabular-nums">
-              <BrandLogo brand={brandForAgent(agent)} px={14} />
-              <span className="truncate">
-                {agent?.name ?? '未知 Agent'}
-                {task.log.length ? ` · ${task.log.length} 步` : ''}
-                {elapsed ? ` · ${elapsed}` : ` · ${formatRelative(task.createdAt)}`}
+              <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px] leading-[1.4] text-ink-secondary tabular-nums">
+                <BrandLogo brand={brandForAgent(agent)} px={14} />
+                <span className="truncate">
+                  {agent?.name ?? '未知 Agent'}
+                  {task.log.length ? ` · ${task.log.length} 步` : ''}
+                  {elapsed ? ` · ${elapsed}` : ` · ${formatRelative(task.createdAt)}`}
+                </span>
               </span>
             </span>
-          </span>
-        </button>
-        <span className="relative z-[1] flex shrink-0 flex-col items-end gap-1.5">
-          <span className="flex items-center gap-1">
+          </button>
+          <span className="relative z-[1] flex shrink-0 items-center gap-1">
             <TaskStatusBadge status={task.status} className="h-6 px-2.5 text-[12px] font-semibold" />
-            {live && (
+            {view.cancelIcon && (
               <IconButton size="sm" label={`取消任务：${task.title}`} disabled={busy} onClick={() => act(() => lz()?.tasks.cancel(task.id))}>
                 <Square />
               </IconButton>
             )}
+            {view.retryIcon && (
+              <IconButton size="sm" label={`重试任务：${task.title}`} disabled={busy} onClick={() => act(() => lz()?.tasks.retry(task.id))}>
+                <RotateCcw />
+              </IconButton>
+            )}
           </span>
-          {(task.status === 'failed' || task.status === 'cancelled') && (
-            <Button size="sm" variant="secondary" disabled={busy} aria-label={`重试任务：${task.title}`} onClick={() => act(() => lz()?.tasks.retry(task.id))} className="border-[0.5px] border-line-strong bg-surface shadow-soft">
-              <RotateCcw /> 重试
-            </Button>
-          )}
-        </span>
+        </div>
       </div>
-      {reason && (
-        <p className="relative z-[1] -mt-1 flex items-start gap-1 pr-2 pb-2 pl-[46px] text-[12px] leading-[1.45] text-status-error-ink [overflow-wrap:anywhere]">
-          <AlertTriangle aria-hidden className="mt-0.5 size-3 shrink-0" />
-          <span className="min-w-0">{reason}</span>
-        </p>
-      )}
+      <div
+        id={detailId}
+        aria-hidden={!view.expanded || undefined}
+        className="grid transition-[grid-template-rows] ease-out motion-reduce:transition-none"
+        style={{ gridTemplateRows: shown ? '1fr' : '0fr', transitionDuration: `${EXPAND_MS}ms` }}
+      >
+        <div className="min-h-0 overflow-hidden">{mounted && <TaskDetail task={task} reason={view.detailReason} />}</div>
+      </div>
     </li>
   )
 }
@@ -210,67 +235,81 @@ function locateInChat(task: LzTask) {
   else go()
 }
 
-function TaskDetail({ task }: { task: LzTask }) {
-  const agent = useAgents((s) => s.agents.find((a) => a.id === task.agentId))
+/** 展开详情（在任务行正下方）：失败原因 → 轮次 / 目录 → 目标 / 步骤 / 验收 → 执行过程 / 总结 → 回传原文 → 取消 / 重试（时间与「在对话中定位」在底部常驻栏） */
+function TaskDetail({ task, reason }: { task: LzTask; reason: string }) {
   const elapsed = taskElapsed(task)
   const live = isLiveStatus(task.status)
+  const retryable = task.status === 'failed' || task.status === 'cancelled'
   return (
-    <section aria-label={`任务详情：${task.title}`} className="mt-3 flex min-h-0 flex-1 flex-col border-t border-line bg-surface animate-veil-in">
-      <div className="flex shrink-0 items-center gap-2.5 py-2.5 pr-4 pl-5">
-        <BrandLogo brand={brandForAgent(agent)} px={32} />
-        <div className="min-w-0 flex-1">
-          <h3 className="flex min-w-0 items-center gap-1.5 text-[14px] leading-[1.3] font-semibold text-ink">
-            <span className="min-w-0 truncate" title={task.title}>
-              {task.title}
-            </span>
-            {task.code && <span className="shrink-0 rounded-md bg-sunken px-1.5 py-1 font-mono text-[12px] leading-none font-normal text-ink-secondary tabular-nums">{task.code}</span>}
-          </h3>
-          <p className="mt-0.5 truncate text-[12px] text-ink-secondary tabular-nums" title={task.cwd}>
-            {agent?.name ?? '未知 Agent'} · 第 {task.round} 轮{elapsed ? ` · ${elapsed}` : ''}
-            {task.cwd ? ` · ${task.cwd}` : ''}
-          </p>
+    <section aria-label={`任务详情：${task.title}`} className="flex flex-col gap-3 px-3 pt-2.5 pb-1">
+      {reason && (
+        <p className="flex items-start gap-1.5 rounded-xl bg-status-error/10 px-3 py-2 text-[13px] leading-[1.5] text-status-error-ink [overflow-wrap:anywhere]">
+          <AlertTriangle aria-hidden className="mt-[3px] size-3.5 shrink-0" />
+          <span className="min-w-0 whitespace-pre-wrap">{reason}</span>
+        </p>
+      )}
+      <p className="text-[12px] text-ink-secondary tabular-nums [overflow-wrap:anywhere]" title={task.cwd}>
+        第 {task.round} 轮{elapsed ? ` · ${elapsed}` : ''}
+        {task.cwd ? ` · ${task.cwd}` : ''}
+      </p>
+      <section>
+        <h4 className="mb-1 text-[12px] font-semibold text-ink-secondary">目标</h4>
+        <p className="text-[13px] leading-[1.5] whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{task.goal}</p>
+        {task.steps && task.steps.length > 0 && (
+          <ol className="mt-1 list-decimal pl-[18px] text-[13px] leading-[1.5] text-ink-secondary">
+            {task.steps.map((s, i) => (
+              <li key={i}>{s}</li>
+            ))}
+          </ol>
+        )}
+        {task.acceptance && <p className="mt-1 text-[12px] text-ink-secondary">验收：{task.acceptance}</p>}
+      </section>
+      <section>
+        <h4 className="mb-1.5 text-[12px] font-semibold text-ink-secondary">
+          执行过程{task.log.length ? <span className="font-medium tabular-nums"> · {task.log.length} 步</span> : null}
+        </h4>
+        <TaskSteps task={task} />
+        {task.summary && task.summary !== reason && (
+          <div className={cn('mt-2 rounded-xl px-3 py-1.5 text-[13px] leading-[1.5] whitespace-pre-wrap [overflow-wrap:anywhere]', task.status === 'failed' ? 'bg-status-error/10 text-status-error-ink' : 'bg-status-online/10 text-status-online-ink')}>{task.summary}</div>
+        )}
+      </section>
+      <RelaySection task={task} />
+      {(live || retryable) && (
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-2.5 pb-1.5">
+          {live && <CancelButton task={task} />}
+          {retryable && <RetryButton task={task} />}
         </div>
-        <TaskStatusBadge status={task.status} className="h-6 px-2.5 text-[12px] font-semibold" />
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-5 pb-2 [&>*]:shrink-0">
-        <section>
-          <h4 className="mb-1 text-[12px] font-semibold text-ink-secondary">目标</h4>
-          <p className="text-[13px] leading-[1.5] whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{task.goal}</p>
-          {task.steps && task.steps.length > 0 && (
-            <ol className="mt-1 list-decimal pl-[18px] text-[13px] leading-[1.5] text-ink-secondary">
-              {task.steps.map((s, i) => (
-                <li key={i}>{s}</li>
-              ))}
-            </ol>
-          )}
-          {task.acceptance && <p className="mt-1 text-[12px] text-ink-secondary">验收：{task.acceptance}</p>}
-        </section>
-        <section>
-          <h4 className="mb-1.5 text-[12px] font-semibold text-ink-secondary">
-            执行过程{task.log.length ? <span className="font-medium tabular-nums"> · {task.log.length} 步</span> : null}
-          </h4>
-          <TaskSteps task={task} />
-          {task.summary && (
-            <div className={cn('mt-2 rounded-xl px-3 py-1.5 text-[13px] leading-[1.5] whitespace-pre-wrap [overflow-wrap:anywhere]', task.status === 'failed' ? 'bg-status-error/10 text-status-error-ink' : 'bg-status-online/10 text-status-online-ink')}>{task.summary}</div>
-          )}
-        </section>
-        <RelaySection task={task} />
-      </div>
-      <div className="flex shrink-0 items-center gap-2 border-t border-line py-2.5 pr-4 pl-5">
-        <span className="mr-auto truncate text-[12px] text-ink-secondary tabular-nums">
-          {task.endedAt ? `${TASK_END[task.status] ?? '结束于'} ${formatFullTime(task.endedAt)}` : task.startedAt ? `开始于 ${formatFullTime(task.startedAt)}` : `创建于 ${formatFullTime(task.createdAt)}`}
-        </span>
-        {live && <CancelButton task={task} />}
-        {(task.status === 'failed' || task.status === 'cancelled') && <RetryButton task={task} />}
-        <Button size="md" variant="primary" onClick={() => locateInChat(task)} className="h-9">
-          在对话中定位
-        </Button>
-      </div>
+      )}
     </section>
   )
 }
 
-const TASK_END: Partial<Record<TaskStatus, string>> = { done: '完成于', failed: '失败于', cancelled: '取消于', skipped: '跳过于' }
+/** 底部常驻栏（不随列表滚动）：左边时间，右边「在对话中定位」；未选中任务时按钮灰色禁用，时间显示当前列表里最近结束的任务 */
+function TaskFooter({ list, selectedId }: { list: LzTask[]; selectedId: string | null }) {
+  const v = footerView(list, selectedId)
+  const tip = locateTitle(v)
+  const sel = v.selected ? v.task : null
+  return (
+    <footer aria-label="任务时间与定位" className="flex h-12 shrink-0 items-center gap-2 border-t border-line bg-canvas px-4">
+      <span className="min-w-0 flex-1 truncate text-[12px] text-ink-secondary tabular-nums" title={v.title} aria-live="polite">
+        {v.text}
+      </span>
+      {/* 禁用按钮不接收鼠标事件，提示挂在外层 */}
+      <span title={tip} className="shrink-0">
+        <Button
+          size="sm"
+          variant={sel ? 'primary' : 'secondary'}
+          disabled={!sel}
+          aria-label={sel ? '在对话中定位' : '在对话中定位（先选择一个任务）'}
+          onClick={() => sel && locateInChat(sel)}
+          className={cn('h-8 px-3.5 text-[13px]', !sel && 'text-ink-secondary disabled:opacity-100')}
+        >
+          在对话中定位
+        </Button>
+      </span>
+    </footer>
+  )
+}
 
 function CancelButton({ task }: { task: LzTask }) {
   const [busy, setBusy] = useState(false)
@@ -289,8 +328,6 @@ function RetryButton({ task }: { task: LzTask }) {
     </Button>
   )
 }
-
-type StatusFilter = 'all' | 'live' | 'done' | 'failed'
 
 function useScopedTasks(scope: 'conversation' | 'all') {
   const tasksMap = useTasks((s) => s.tasks)
@@ -340,13 +377,40 @@ const TaskCenterBody = memo(function TaskCenterBody() {
     done: tasks.filter((t) => t.status === 'done').length,
     failed: tasks.filter((t) => t.status === 'failed').length
   }
-  const shown = tasks.filter((t) => filter === 'all' || (filter === 'live' ? isLiveStatus(t.status) : t.status === filter))
+  const shown = tasks.filter((t) => matchesFilter(t, filter))
   const anyLive = counts.live > 0
   useTicker(anyLive)
   useEffect(() => {
     if (scope === 'all') void useTasks.getState().load()
   }, [scope])
-  const selected = selectedId ? tasksMap[selectedId] : undefined
+
+  // 展开项 = selectedTaskId。列表里点的滚 nearest；外部选中（对话里点任务卡 / 面板刚打开）先让该行出现在列表里，再滚到顶部
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const fromList = useRef(false)
+  const activeId = useChat((s) => s.activeId)
+  const selectedTask = selectedId ? tasksMap[selectedId] : undefined
+  useLayoutEffect(() => {
+    if (!selectedTask || fromList.current) return
+    const v = revealView(selectedTask, { scope, filter }, activeId)
+    if (v.scope !== scope) setScope(v.scope)
+    if (v.filter !== filter) setFilter(v.filter)
+    // 只在选中项变化时调整一次；之后用户再切范围 / 筛选不被拉回
+  }, [selectedId, selectedTask ? 1 : 0])
+  useEffect(() => {
+    const how = scrollPlan(selectedId, fromList.current)
+    fromList.current = false
+    if (!how || !selectedId) return
+    // 等旧的收起 / 新的展开动画走完再滚，位置才准
+    const t = setTimeout(() => {
+      const el = scrollRef.current?.querySelector(`[data-task-row="${CSS.escape(selectedId)}"]`)
+      el?.scrollIntoView({ behavior: 'smooth', block: how })
+    }, how === 'nearest' ? EXPAND_MS + 40 : 40)
+    return () => clearTimeout(t)
+  }, [selectedId, shown.length > 0 && selectedTask && shown.includes(selectedTask) ? 1 : 0])
+  const toggle = (id: string) => {
+    fromList.current = true
+    select(nextExpanded(selectedId, id))
+  }
 
   return (
     <>
@@ -399,8 +463,9 @@ const TaskCenterBody = memo(function TaskCenterBody() {
         />
       </div>
 
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
       {shown.length === 0 ? (
-        <p className="mx-4 rounded-2xl border border-line bg-surface px-4 py-6 text-center text-[13px] leading-5 text-ink-secondary">
+        <p className="rounded-2xl border border-line bg-surface px-4 py-6 text-center text-[13px] leading-5 text-ink-secondary">
           {tasks.length === 0 ? (
             <>
               暂无任务。
@@ -412,14 +477,14 @@ const TaskCenterBody = memo(function TaskCenterBody() {
           )}
         </p>
       ) : (
-        <ul aria-label="任务列表" className={cn('mx-4 flex shrink-0 flex-col overflow-y-auto overscroll-contain rounded-2xl border border-line bg-surface p-1 shadow-soft [&>li+li]:shadow-[inset_0_1px_0_var(--color-line)]', selected ? 'max-h-[40%]' : 'max-h-[calc(100%-16px)]')}>
+        <ul aria-label="任务列表" className="flex flex-col rounded-2xl border border-line bg-surface p-1 shadow-soft [&>li+li]:shadow-[inset_0_1px_0_var(--color-line)]">
           {shown.map((t) => (
-            <TaskRow key={t.id} task={t} selected={t.id === selectedId} onOpen={() => select(t.id === selectedId ? null : t.id)} />
+            <TaskRow key={t.id} task={t} expandedId={selectedId} onToggle={() => toggle(t.id)} />
           ))}
         </ul>
       )}
-
-      {selected && <TaskDetail task={selected} />}
+      </div>
+      <TaskFooter list={shown} selectedId={selectedId} />
       <ConfirmDialog
         open={confirmStop}
         title="停止全部任务？"

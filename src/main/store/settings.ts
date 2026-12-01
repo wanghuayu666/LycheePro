@@ -45,6 +45,7 @@ function sanitize(p: Partial<AppSettings>): Partial<AppSettings> {
   if (out.maxResident !== undefined) out.maxResident = Math.max(0, Math.min(32, Math.floor(out.maxResident)))
   if (out.warmLimit !== undefined) out.warmLimit = Math.max(0, Math.min(16, Math.floor(Number(out.warmLimit) || 0)))
   if (out.coldCheck !== undefined) out.coldCheck = !!out.coldCheck
+  if (out.devAccountAccess !== undefined) out.devAccountAccess = out.devAccountAccess === true
   if (out.devPort !== undefined) out.devPort = Math.max(0, Math.min(65535, Math.floor(out.devPort)))
   if (out.accountGroups !== undefined) out.accountGroups = sanitizeGroups(out.accountGroups)
   return out

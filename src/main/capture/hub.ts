@@ -4,11 +4,19 @@
  *
  * 消息本身由 ChatService 持有：hub 通过 CaptureListener 取消息对象、就地修改 blocks，再回调通知。
  */
+import type { WebContents } from 'electron'
 import type { CapDown, CapUp } from '@shared/capture'
 import type { LzBlock, LzDelta, LzMessage } from '@shared/types'
 import { applyDeltas, applyFinal, assetOf } from '../../engine/core/apply'
 import type { IAccountHost, IAssetStore } from '../contracts'
 import { AppFrameAssembler, type AppFrameDoc, findAppWidget, isAppWidget, appData, withAppFrame, withAppMiss } from './appFrames'
+import { BROWSER_ENV } from '../../shared/riskProfile'
+import { humanClick, humanType, humanWheel, pressKey, type InputDriver } from './humanInput'
+
+const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+/** 焦点仿真在最后一次输入后保留的时间（FIXPLAN #37 P1-9；原为 3 秒） */
+const FOCUS_RELEASE_MS = 300
 
 export interface CaptureListener {
   getMessage(id: string): LzMessage | undefined
@@ -17,8 +25,8 @@ export interface CaptureListener {
   onTurnStart(accountId: string, messageId: string, turnId: string): void
   onTurnEnd(accountId: string, messageId: string, status: number, nativeUrl?: string): void
   onTurnFinal(accountId: string, messageId: string): void
-  /** 页面状态：hello / quota / needs_login / captcha / identity */
-  onSignal(accountId: string, msg: Extract<CapUp, { type: 'hello' | 'quota' | 'needs_login' | 'captcha' | 'identity' }>): void
+  /** 页面状态：hello / quota / needs_login / captcha / risk / identity */
+  onSignal(accountId: string, msg: Extract<CapUp, { type: 'hello' | 'quota' | 'needs_login' | 'captcha' | 'risk' | 'identity' }>): void
 }
 
 interface TurnBind {
@@ -129,6 +137,7 @@ export class CaptureHub {
       case 'quota':
       case 'needs_login':
       case 'captcha':
+      case 'risk':
       case 'identity':
         this.listener.onSignal(accountId, msg)
         return
@@ -143,7 +152,8 @@ export class CaptureHub {
       }
       case 'log':
         // info 级只打印地址日志（open_thread 前后、回合中地址变化），便于定位 Gemini 每轮新开对话
-        if (msg.level !== 'info' || msg.text.includes('[地址]')) console.log(`[page:${accountId.slice(0, 6)}] ${msg.text}`)
+        // info 级另外打印 [输入]（发送走的是可信输入还是兜底）
+        if (msg.level !== 'info' || msg.text.includes('[地址]') || msg.text.includes('[输入]')) console.log(`[page:${accountId.slice(0, 6)}] ${msg.text}`)
         return
       case 'input_request':
         void this.trustedInput(accountId, msg)
@@ -394,33 +404,147 @@ export class CaptureHub {
 
   /* ---------------------------------------------------------------- 可信输入 */
 
-  private async trustedInput(accountId: string, req: Extract<CapUp, { type: 'input_request' }>): Promise<void> {
+  /** 同一账号的可信输入串行执行（分段打字不与点击交错） */
+  private inputChains = new Map<string, Promise<void>>()
+
+  private trustedInput(accountId: string, req: Extract<CapUp, { type: 'input_request' }>): Promise<void> {
+    const prev = this.inputChains.get(accountId) ?? Promise.resolve()
+    const next = prev.then(() => this.trustedInputNow(accountId, req)).catch(() => undefined)
+    this.inputChains.set(accountId, next)
+    void next.finally(() => {
+      if (this.inputChains.get(accountId) === next) this.inputChains.delete(accountId)
+    })
+    return next
+  }
+
+  /** 页面焦点模拟的关闭计时（输入结束后撤掉，后台页不长期「假装有焦点」） */
+  private focusTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+  /** 每个账号页面里鼠标最后的位置（视口坐标），下一次移动从这里出发 */
+  private mouseAt = new Map<string, { x: number; y: number }>()
+  /** 系统剪贴板（真人粘贴用，首次用到时加载） */
+  private clip: InputDriver['clipboard'] | null = null
+
+  /**
+   * 让页面在不抢窗口焦点的前提下接收可信输入。
+   * 不调用 webContents.focus()：macOS 上它会先聚焦所在窗口（停车窗口会被显示并抢走前台，主窗口里则抢走输入框焦点）。
+   * 改用 DevTools 协议 Emulation.setFocusEmulationEnabled（只作用于该页面，页面认为自己有焦点）。
+   * FIXPLAN #37 P1-9：只在输入那一瞬间、且视图实际挂在窗口上（显示中或停车窗口里，非摘下的空闲视图）时开启，
+   * 最后一次输入后 300ms 撤掉；视图没挂上时不伪造焦点（按键仍走 CDP，页面看到的是无焦点状态，与真实后台标签一致）。
+   * FIXPLAN #38：页面报告自己是 hidden 时同样不开（真实浏览器里隐藏的标签不可能有焦点，不制造「hidden + 有焦点」的矛盾组合）。
+   * 返回调试协议是否可用（可用时按键也走 CDP）。
+   */
+  private async quietFocus(accountId: string, wc: WebContents, hidden = false): Promise<boolean> {
+    const dbg = wc.debugger
+    if (!dbg?.isAttached?.()) return false
+    const attached = this.deps.accounts.isAttached ? this.deps.accounts.isAttached(accountId) : true
+    if (!attached || hidden) {
+      console.info(`[input:${accountId.slice(0, 6)}] ${hidden ? '页面处于隐藏状态' : '视图未挂到窗口'}，不模拟焦点`)
+      return true
+    }
+    const t = this.focusTimers.get(accountId)
+    if (t) clearTimeout(t)
+    else {
+      try {
+        await dbg.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+      } catch {
+        return false
+      }
+    }
+    this.focusTimers.set(
+      accountId,
+      setTimeout(() => {
+        this.focusTimers.delete(accountId)
+        if (!wc.isDestroyed() && dbg.isAttached()) void dbg.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => undefined)
+      }, FOCUS_RELEASE_MS)
+    )
+    return true
+  }
+
+  /** 把 webContents 包成拟人输入驱动（cdp=false 时不走调试协议） */
+  private driver(wc: WebContents, cdp: boolean): InputDriver {
+    const d: InputDriver = {
+      insertText: (t) => wc.insertText(t),
+      sendInput: (ev) => wc.sendInputEvent(ev as unknown as Parameters<WebContents['sendInputEvent']>[0]),
+      isDestroyed: () => wc.isDestroyed(),
+      sleep: pause
+    }
+    if (cdp && wc.debugger?.isAttached?.()) d.cdp = (method, params) => wc.debugger.sendCommand(method, params)
+    if (this.clip) d.clipboard = this.clip
+    return d
+  }
+
+  private async loadClipboard(): Promise<void> {
+    if (this.clip || BROWSER_ENV.pasteVia !== 'clipboard') return
+    try {
+      this.clip = (await import('./systemClipboard')).systemClipboard
+    } catch (e) {
+      console.warn(`[input] 剪贴板模块加载失败：${String((e as Error)?.message || e)}`)
+      this.clip = null
+    }
+  }
+
+  private async trustedInputNow(accountId: string, req: Extract<CapUp, { type: 'input_request' }>): Promise<void> {
     const wc = this.deps.accounts.webContents(accountId)
+    const tag = `[input:${accountId.slice(0, 6)}]`
     let ok = false
     let error: string | undefined
     try {
       if (!wc || wc.isDestroyed()) throw new Error('页面不存在')
-      if (req.action === 'insert_text' && typeof req.text === 'string') {
-        wc.focus()
-        await wc.insertText(req.text)
+      if ((req.action === 'insert_text' || req.action === 'type_text') && typeof req.text === 'string') {
+        const cdp = await this.quietFocus(accountId, wc, req.hidden)
+        await this.loadClipboard()
+        const via = req.action === 'insert_text' ? 'insert' : (req.via ?? 'auto')
+        const r = await humanType(this.driver(wc, cdp), req.text, { via, pasteVia: BROWSER_ENV.pasteVia })
+        const how =
+          r.mode === 'type'
+            ? `拟人打字 ${r.chars} 字 / ${r.keys} 键 + ${r.chunks} 组${r.newlines ? ` / ${r.newlines} 次 Shift+Enter` : ''}`
+            : r.mode === 'paste' && r.pasteVia === 'clipboard'
+              ? `可信粘贴（Cmd+V）${r.chars} 字`
+              : `可信一次插入 ${r.chars} 字${r.newlines ? ` / ${r.newlines} 次 Shift+Enter` : ''}${r.pasteNote ? `（未用剪贴板粘贴：${r.pasteNote}）` : ''}`
+        console.log(`${tag} ${how}，用时 ${r.ms}ms${cdp ? '' : '（无调试协议，未模拟焦点）'}`)
         ok = true
       } else if (req.action === 'key' && req.key) {
-        wc.focus()
-        const keyCode = req.key === 'Enter' ? 'Return' : req.key
-        wc.sendInputEvent({ type: 'keyDown', keyCode })
-        if (req.key === 'Enter') wc.sendInputEvent({ type: 'char', keyCode: '\r' })
-        wc.sendInputEvent({ type: 'keyUp', keyCode })
+        const cdp = await this.quietFocus(accountId, wc, req.hidden)
+        await pressKey(this.driver(wc, cdp), req.key, false)
+        console.log(`${tag} 可信按键 ${req.key}${cdp ? '（CDP）' : ''}`)
         ok = true
       } else if (req.action === 'click' && typeof req.x === 'number' && typeof req.y === 'number') {
-        const p = { x: Math.round(req.x), y: Math.round(req.y) }
-        wc.sendInputEvent({ type: 'mouseDown', ...p, button: 'left', clickCount: 1 })
-        wc.sendInputEvent({ type: 'mouseUp', ...p, button: 'left', clickCount: 1 })
+        await this.quietFocus(accountId, wc, req.hidden)
+        const to = { x: Math.round(req.x), y: Math.round(req.y) }
+        const vp = req.vw && req.vh ? { w: req.vw, h: req.vh } : undefined
+        const r = await humanClick(this.driver(wc, false), this.mouseAt.get(accountId), to, vp)
+        this.mouseAt.set(accountId, to)
+        console.log(`${tag} 可信点击 (${to.x},${to.y}) · 轨迹 ${r.points} 点 / ${r.moveMs}ms · 按住 ${r.holdMs}ms`)
+        ok = true
+      } else if (req.action === 'wheel' && typeof req.x === 'number' && typeof req.y === 'number' && typeof req.dy === 'number') {
+        const at = { x: Math.round(req.x), y: Math.round(req.y) }
+        await humanWheel(this.driver(wc, true), this.mouseAt.get(accountId), at, Math.round(req.dy))
+        this.mouseAt.set(accountId, at)
+        console.info(`${tag} 滚轮 ${Math.round(req.dy)}px`)
         ok = true
       } else error = '参数不完整'
     } catch (e) {
       error = String((e as Error)?.message || e)
+      console.warn(`${tag} 可信输入失败（${req.action}）：${error}`)
     }
+    if (wc && !wc.isDestroyed()) this.releaseFocusSoon(accountId, wc)
     this.deps.accounts.sendDown(accountId, { type: 'host_reply', reqId: req.reqId, ok, ...(error ? { error } : {}) })
+  }
+
+  /** 一次可信输入动作结束时立即安排撤焦点（不等下一次输入） */
+  private releaseFocusSoon(accountId: string, wc: WebContents): void {
+    const t = this.focusTimers.get(accountId)
+    if (!t) return
+    clearTimeout(t)
+    this.focusTimers.set(
+      accountId,
+      setTimeout(() => {
+        this.focusTimers.delete(accountId)
+        const dbg = wc.debugger
+        if (!wc.isDestroyed() && dbg?.isAttached?.()) void dbg.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => undefined)
+      }, FOCUS_RELEASE_MS)
+    )
   }
 
   /** 回合映射只保留 30 分钟（资源请求可能晚到） */

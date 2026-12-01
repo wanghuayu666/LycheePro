@@ -16,7 +16,12 @@ import { dataDir } from '../store/jsonStore'
 import { CaptureHub, type CaptureListener, settleRunningTools } from '../capture/hub'
 import { mimeFromExt } from '../capture/assets'
 import { isThreadUrl, sameThread, threadChanged } from '../../shared/thread'
-import { availability, pickAccount } from './route'
+import { autoOffReason, autoUsable, availability, pickAccount } from './route'
+import { gateOutbound, isAutoSource, sanitizeRelay, type SendSource } from '../../shared/outbound'
+import { profileOf, regionOf, platformLabelOf, severityOf, type RiskKind } from '../../shared/riskProfile'
+import { riskConfig } from '../risk/riskConfig'
+import { NULL_LEDGER, type SendLedger } from '../risk/ledger'
+import { RiskConfirmer, riskChannel } from '../risk/confirm'
 import { ALL_GROUP, allAccountsOrdered, groupAccounts, sanitizeGroups } from '../../shared/groups'
 import { fullLabel } from '../../shared/labels'
 import { NO_TASK_LINE, newTaskCode, taskCodeLine } from '../../shared/taskcode'
@@ -25,6 +30,7 @@ import { skel, stripEcho } from '../../shared/clean'
 import { GROK_QUOTA_BUTTON, GROK_QUOTA_TITLE, grokQuotaCard } from '../inject/parsers/grok'
 import { ConversationStore } from './store'
 import { MessageCoalescer } from './coalesce'
+import { SendPacer } from './pacing'
 
 export interface ChatServiceDeps {
   accounts: IAccountHost
@@ -38,6 +44,10 @@ export interface ChatServiceDeps {
   agentNames?: () => string[]
   /** 可选：外部创建的 CaptureHub（默认内部创建） */
   hub?: CaptureHub
+  /** 可选：发送节奏（默认同平台错峰 1.5–4 秒、同账号间隔 2–5 秒；单测传关闭的） */
+  pacer?: SendPacer
+  /** 可选：发送账本（FIXPLAN #37 P2-11；默认不落盘） */
+  ledger?: SendLedger
 }
 
 interface Job {
@@ -56,6 +66,8 @@ interface Job {
   nudge?: InternalNudge
   strict: boolean
   options?: SendRequest['options']
+  /** 来源（FIXPLAN #37）：user = 用户在输入框明确指定账号；其余都是自动来源，不会落到退出自动使用的账号上 */
+  source: SendSource
 }
 
 interface Waiter {
@@ -82,6 +94,8 @@ interface Live {
   threadBefore?: string
   /** 本轮是否附了完整协议 */
   sentProto?: boolean
+  /** 本轮撞到风控信号：不换号重试 */
+  risk?: boolean
   /** 线程核对日志用：open_thread 前地址 / 请求地址 / 打开后地址 */
   urls?: { beforeOpen: string; requested?: string; afterOpen: string }
   /** 线程核对已记过日志 */
@@ -113,6 +127,10 @@ const HARD_CAP_MS = 30 * 60_000
 const FINAL_GRACE_MS = 12_000
 /** 限额没给恢复时间时的冷却时长 */
 const QUOTA_DEFAULT_COOLDOWN_MS = 60 * 60_000
+/** 风控（验证码 / 环境不安全 / 异常访问 / 请求过于频繁）冷却 */
+export const RISK_COOLDOWN_MS = 30 * 60_000
+/** 风控冷却的状态文字前缀（用户在原网页处理完、提示消失时据此解除） */
+export const RISK_TEXT_PREFIX = '风控冷却'
 /** 发送前等该账号上一轮收尾（L2 复核 / 组件等待）的上限 */
 const PREV_TURN_WAIT_MS = 60_000
 /** 页面在跳转 / 重新加载（探测无响应、地址刚变、刚报过 hello）时，超时后再多等的时间 */
@@ -126,6 +144,7 @@ const errMsg = (e: unknown): string => String((e as Error)?.message || e)
 
 export class ChatService implements IChatService {
   readonly hub: CaptureHub
+  private readonly pacer: SendPacer
   private store: ConversationStore
   private live = new Map<string, Live>()
   private waiters = new Map<string, Waiter>()
@@ -148,6 +167,9 @@ export class ChatService implements IChatService {
   private watchdog: ReturnType<typeof setInterval>
   /** 同一消息 100ms 内的多次 chat:message 合并（首次立即发，窗口内只发最后状态） */
   private readonly msgOut = new MessageCoalescer<LzMessage>((m) => emit('chat:message', m))
+  private readonly ledger: SendLedger
+  /** 永久停用的二次确认（FIXPLAN #38） */
+  private readonly riskConfirm = new RiskConfirmer()
 
   constructor(private deps: ChatServiceDeps) {
     this.store = new ConversationStore(dataDir('conversations'))
@@ -159,6 +181,8 @@ export class ChatService implements IChatService {
       onTurnFinal: (acc, id) => this.onTurnFinal(acc, id),
       onSignal: (acc, msg) => this.onSignal(acc, msg)
     }
+    this.pacer = deps.pacer ?? new SendPacer()
+    this.ledger = deps.ledger ?? NULL_LEDGER
     this.hub = deps.hub ?? new CaptureHub({ accounts: deps.accounts, assets: deps.assets }, listener)
     this.hub.start()
     this.watchdog = setInterval(() => this.checkLive(), 5000)
@@ -306,7 +330,7 @@ export class ChatService implements IChatService {
     internal: boolean,
     relay?: LzRelayInfo,
     allowTasks?: boolean,
-    extra: { nudge?: InternalNudge; noDirect?: boolean } = {}
+    extra: { nudge?: InternalNudge; noDirect?: boolean; source?: SendSource; tag?: string } = {}
   ): Promise<{ userMessageId: string; assistantMessageId: string }> {
     const text = String(req.text ?? '')
     if (!text.trim() && !req.attachments?.length) throw new Error('消息不能为空')
@@ -350,8 +374,8 @@ export class ChatService implements IChatService {
       const ok: AccountInfo[] = []
       for (const a of members) {
         const av = availability(a)
-        if (av.ok) ok.push(a)
-        else skipped.push(`${fullLabel(a, all)}（${av.reason ?? '不可用'}）`)
+        if (av.ok && autoUsable(a)) ok.push(a)
+        else skipped.push(`${fullLabel(a, all)}（${av.ok ? autoOffReason(a) : (av.reason ?? '不可用')}）`)
       }
       if (!ok.length) throw new Error(`${gid === ALL_GROUP ? '' : `${name} 组里`}没有可用的网页 AI${skipped.length ? `：${skipped.join('、')}` : ''}`)
       groupSend = { groupId: gid, name, mode, ...(skipped.length ? { skipped } : {}) }
@@ -372,6 +396,20 @@ export class ChatService implements IChatService {
       updatedAt: now
     }
     const targets: (AccountInfo | undefined)[] = fanout ?? [undefined]
+    // 来源：内部发送 = 回传 / 追发；开发端口 = dev；用户：明确指定账号 = user，广播 = broadcast，带执行端的自动路由 = agent，其余自动路由 = route
+    const source: SendSource =
+      extra.source ??
+      (internal
+        ? extra.nudge
+          ? 'followup'
+          : 'relay'
+        : fanout
+          ? 'broadcast'
+          : req.route?.kind === 'account'
+            ? 'user'
+            : req.agent && req.agent.kind !== 'none'
+              ? 'agent'
+              : 'route')
     const assts: LzMessage[] = targets.map((t, i) => ({
       id: crypto.randomUUID(),
       conversationId: conv.id,
@@ -408,7 +446,8 @@ export class ChatService implements IChatService {
         ...(internal && allowTasks ? { allowTasks: true } : {}),
         ...(internal && extra.nudge ? { nudge: extra.nudge } : {}),
         strict: t ? true : !!req.strict,
-        ...(req.options ? { options: req.options } : {})
+        ...(req.options ? { options: req.options } : {}),
+        source
       }
       this.waiterFor(assts[i]!.id)
       void this.run(job)
@@ -417,17 +456,19 @@ export class ChatService implements IChatService {
   }
 
   /** 发送并等待完成（开发端口 / 内部回灌用） */
-  async sendAndWait(req: SendRequest, internal = false, relay?: LzRelayInfo, allowTasks?: boolean, nudge?: InternalNudge): Promise<LzMessage> {
-    const { assistantMessageId } = await this.submit(req, internal, relay, allowTasks, nudge ? { nudge } : {})
+  async sendAndWait(req: SendRequest, internal = false, relay?: LzRelayInfo, allowTasks?: boolean, nudge?: InternalNudge, source?: SendSource): Promise<LzMessage> {
+    const { assistantMessageId } = await this.submit(req, internal, relay, allowTasks, { ...(nudge ? { nudge } : {}), ...(source ? { source } : {}) })
     return this.waiterFor(assistantMessageId).promise
   }
 
   /** nudge：派单提醒（必须派单档发任务码、记下被提醒的消息；发出的内部消息不在对话框显示） */
   async sendInternal(opts: SendInternalOpts): Promise<LzMessage> {
+    // 自动回传 / 追发一律只发去敏后的摘要（≤1500 字；FIXPLAN #37 P0-2，所有平台）
+    const text = opts.nudge ? opts.text : opts.tag === 'lizhi-task-result' ? opts.text : sanitizeRelay(opts.text)
     return this.sendAndWait(
       {
       conversationId: opts.conversationId,
-      text: opts.text,
+      text,
         route: opts.accountId ? { kind: 'account', accountId: opts.accountId } : this.stickyRoute(opts.conversationId),
         agent: { kind: 'none' }
       },
@@ -583,7 +624,8 @@ export class ChatService implements IChatService {
       attachments: user.attachments ?? [],
       route: m.accountId ? { kind: 'account', accountId: m.accountId } : { kind: 'auto' },
       agent: { kind: 'none' },
-      strict: false
+      strict: false,
+      source: m.accountId ? 'user' : 'route'
     })
   }
 
@@ -651,7 +693,8 @@ export class ChatService implements IChatService {
           exclude: tried,
           groups: this.deps.settings().accountGroups ?? [],
           groupLast: this.groupLast,
-          recent: this.recentAccounts(job.conversationId)
+          recent: this.recentAccounts(job.conversationId),
+          autoSource: isAutoSource(job.source)
         })
         acc = r.account
         switched = r.switched
@@ -686,6 +729,11 @@ export class ChatService implements IChatService {
       })
       if (outcome === 'ok') return this.finish(m, lv)
       if (outcome === 'fail') break
+      // 撞到风控：不换号重试（FIXPLAN #37：禁止自动追发与重试）
+      if (lv.risk) {
+        lastErr = lv.failure || lastErr
+        break
+      }
       lastErr = lv.failure || lastErr
       // 换账号重试前清理
       this.hub.cancelExpect(acc.id, m.id)
@@ -712,6 +760,14 @@ export class ChatService implements IChatService {
   /** 在一个账号上完成一次发送；返回 ok（已完成）/ retry（账号问题，可换号）/ fail */
   private async runOn(acc: AccountInfo, job: Job, m: LzMessage, lv: Live): Promise<'ok' | 'retry' | 'fail'> {
     const accounts = this.deps.accounts
+    // 发送闸门（早查）：国内平台敏感话题（强制）—— 用户原话 + 附件名 / 文本；命中不唤醒、不发，也不换号
+    const early = this.gate(acc, job, job.text)
+    if (!early.ok) {
+      lv.failure = early.notice
+      this.ledger.record({ ev: 'blocked', at: Date.now(), accountId: acc.id, platform: acc.platform, source: job.source, len: Array.from(job.text).length, reason: early.reason, messageId: m.id })
+      console.warn(`[外发拦截] ${acc.platform} ${acc.label} ${job.source}：${early.reason === 'sensitive' ? '敏感话题' : '超长'}`)
+      return 'fail'
+    }
     accounts.setStatus(acc.id, 'busy', '处理中')
     this.lastUsed[acc.id] = Date.now()
     try {
@@ -722,7 +778,9 @@ export class ChatService implements IChatService {
         m.updatedAt = Date.now()
         this.emitMessage(m)
       }
-      const wc = await accounts.ensure(acc.id)
+      // 冷唤醒直接打开本会话在该账号上的原线程（省一次整页加载；FIXPLAN #37 P1-8）
+      const wakeThread = cold ? this.store.get(job.conversationId)?.nativeThreads[acc.id] : undefined
+      const wc = await accounts.ensure(acc.id, wakeThread ? { url: wakeThread } : {})
       if (!wc) throw new Error('账号页面无法创建（可能超出常驻上限）')
       if (cold) {
         const cur = accounts.get(acc.id)
@@ -790,7 +848,7 @@ export class ChatService implements IChatService {
       if ((job.internal ? !!job.nudge : job.agent.kind !== 'none') && det.reason) m.intentReason = det.reason
       else delete m.intentReason
       const canTask = job.internal ? !!job.allowTasks : job.agent.kind !== 'none' && intent !== 'never'
-      const code = canTask ? newTaskCode() : undefined
+      let code = canTask ? newTaskCode() : undefined
       if (code) text = `${taskCodeLine(code, intent === 'must' ? 'must' : 'judge')}\n\n${text}`
       else if (!job.internal && job.agent.kind !== 'none' && intent === 'never') text = `${NO_TASK_LINE}\n\n${text}`
       if (!job.internal && conv) {
@@ -803,7 +861,14 @@ export class ChatService implements IChatService {
           announced: announcedFor(conv, acc.id),
           age: conv.protoAgeBy?.[acc.id] ?? 0
         })
-        if (plan.prefix === 'preamble') {
+        if (plan.prefix === 'preamble' && intent !== 'must') {
+          // 只在确需派单时附协作前言（FIXPLAN #37 P0-2）：本轮由 AI 自己判断时不附前言、也不发任务码，账号仍记为「不知道协议」
+          if (code) {
+            text = job.text
+            code = undefined
+          }
+          lv.announce = undefined
+        } else if (plan.prefix === 'preamble') {
           const pre = this.deps.preamble(job.agent)
           if (pre.trim()) {
             text = `${pre.trim()}\n\n${text}`
@@ -813,7 +878,7 @@ export class ChatService implements IChatService {
           const note = this.deps.agentNotice?.(job.agent) ?? ''
           if (note.trim()) text = `${note.trim()}\n\n${text}`
         }
-        lv.announce = { accountId: acc.id, ...plan.next }
+        if (!(plan.prefix === 'preamble' && intent !== 'must')) lv.announce = { accountId: acc.id, ...plan.next }
       }
       const files: { name: string; mime: string; dataUrl: string }[] = []
       for (const a of job.attachments) {
@@ -828,8 +893,30 @@ export class ChatService implements IChatService {
         delete m.taskCode
         delete m.taskIntent
       }
+      // 发送闸门（终查）：整段文字（含前言 / 任务码行）再查一次敏感话题与单条长度
+      const fin = this.gate(acc, job, text)
+      if (!fin.ok) {
+        lv.failure = fin.notice
+        this.ledger.record({ ev: 'blocked', at: Date.now(), accountId: acc.id, platform: acc.platform, source: job.source, len: Array.from(text).length, reason: fin.reason, messageId: m.id })
+        console.warn(`[外发拦截] ${acc.platform} ${acc.label} ${job.source}：${fin.reason === 'sensitive' ? '敏感话题' : '超长'}`)
+        return 'fail'
+      }
+      const truncated = !!fin.truncated
+      text = fin.text
+      // 节奏：同平台错峰 / 同账号最小间隔 / 多账号串行错开
+      const slot = this.pacer.reserve(acc.platform, acc.id)
+      if (slot.wait > 0) {
+        console.info(`[节奏] ${acc.platform} ${acc.label} 等 ${(slot.wait / 1000).toFixed(1)} 秒再发`)
+        await sleep(slot.wait)
+        if (lv.stopped) return 'fail'
+        if (this.accountBlocked(acc.id)) {
+          lv.failure = availability(accounts.get(acc.id) ?? acc).reason || '账号暂不可用'
+          return 'retry'
+        }
+      }
       m.sentText = text
       m.sentAt = Date.now()
+      this.ledger.record({ ev: 'send', at: m.sentAt, accountId: acc.id, platform: acc.platform, source: job.source, len: Array.from(text).length, ...(files.length ? { attachments: files.length } : {}), messageId: m.id, ...(truncated ? { truncated: true } : {}) })
       delete m.rawText
       this.store.save(m.conversationId)
       this.hub.expect(acc.id, m.id)
@@ -864,6 +951,41 @@ export class ChatService implements IChatService {
       if (cur && cur.status === 'busy' && (this.load[acc.id] ?? 1) <= 1) accounts.setStatus(acc.id, 'ready')
       lv.settle = undefined
     }
+  }
+
+  /**
+   * 外发闸门（FIXPLAN #37 P0-2）：国内平台（region=cn）敏感话题一律不发（强制，任何来源 / 开关都不能绕过）；
+   * 单条长度按平台配置上限。附件：文件名 + 文本类附件的内容（前 256KB）一并检查。
+   */
+  private gate(acc: AccountInfo, job: Job, text: string): ReturnType<typeof gateOutbound> {
+    const cfg = riskConfig()
+    const prof = profileOf(acc.platform, cfg)
+    const region = regionOf(acc.platform, acc.region, cfg)
+    const atts: { name: string; text?: string }[] = []
+    for (const a of job.attachments) {
+      const name = a.name || ''
+      let body: string | undefined
+      if (region === 'cn' && isTextMime(a.mime, name)) {
+        const p = this.deps.assets.pathOf(a.url)
+        if (p) {
+          try {
+            body = readFileSync(p).subarray(0, 256 * 1024).toString('utf8')
+          } catch {
+            /* 读不到就只看文件名 */
+          }
+        }
+      }
+      atts.push({ name, ...(body ? { text: body } : {}) })
+    }
+    return gateOutbound({
+      text,
+      attachments: atts,
+      source: job.source,
+      region,
+      maxChars: prof.maxChars,
+      target: `${platformLabelOf(acc.platform, cfg)}（${acc.label}）`,
+      ...(cfg.extraSensitive ? { extraSensitive: cfg.extraSensitive } : {})
+    })
   }
 
   private accountBlocked(id: string): boolean {
@@ -952,7 +1074,12 @@ export class ChatService implements IChatService {
         // 回复早已收完、页面「生成中」卡住：重新打开当前会话（内容已在服务端保存，不会丢）
         // stale = 页面判断网络流早已结束；或荔枝这边该账号已没有进行中的回合、页面却持续显示生成中
         const stuck = p.ready && p.generating && (p.stale || (!this.hub.turnOf?.(accountId) && tr.generatingFor(now) >= STUCK_GENERATING_MS))
+        if (stuck && !reloaded && !this.reloadBudgetOk(accountId)) {
+          reloaded = true
+          console.warn('[chat] 页面一直显示正在生成，但该账号 1 小时内已重载 3 次，不再重载', { account: accountId })
+        }
         if (stuck && !reloaded) {
+          this.noteReload(accountId)
           reloaded = true
           console.warn('[chat] 页面一直显示正在生成，重新打开当前会话', { account: accountId, url: logUrl(p.url), stale: !!p.stale })
           await this.hub.request(accountId, { type: 'reload_page' }, 5_000).catch(() => undefined)
@@ -965,6 +1092,19 @@ export class ChatService implements IChatService {
       await sleep(400)
     }
     throw new Error(`网页未就绪（${tr.lastUrl || '无响应'}）：${tr.reason(Date.now(), predReason, reloaded)}`)
+  }
+
+  /** 自动整页重载的记录（FIXPLAN #37 P1-8：同一账号每小时最多 3 次） */
+  private reloads: Record<string, number[]> = {}
+
+  private reloadBudgetOk(accountId: string, now = Date.now()): boolean {
+    const list = (this.reloads[accountId] ?? []).filter((t) => now - t < 60 * 60_000)
+    this.reloads[accountId] = list
+    return list.length < 3
+  }
+
+  private noteReload(accountId: string): void {
+    ;(this.reloads[accountId] ??= []).push(Date.now())
   }
 
   /** 限额信号晚于收尾到达：该账号 2 分钟内刚结束、没有内容的回复补画限额提示卡 */
@@ -1022,11 +1162,13 @@ export class ChatService implements IChatService {
     emit('chat:stream', { messageId: m.id, deltas: [], status: m.status, ...(m.error ? { error: m.error } : {}) })
     this.emitMessage(m)
     this.emitConversations()
-    const w = this.waiters.get(m.id)
-    if (w) {
-      this.waiters.delete(m.id)
-      w.resolve(m)
-    }
+    // 已结束的等待保留 1 分钟：同步失败（如选不到账号）时 finish 可能早于 sendAndWait 取等待，避免取到一个永不结束的新等待
+    const w = this.waiterFor(m.id)
+    w.resolve(m)
+    const t = setTimeout(() => {
+      if (this.waiters.get(m.id) === w) this.waiters.delete(m.id)
+    }, 60_000)
+    ;(t as { unref?: () => void }).unref?.()
     let fireDone = m.status === 'done'
     const fanUser = this.fanoutOf.get(m.id)
     if (fanUser) {
@@ -1097,6 +1239,7 @@ export class ChatService implements IChatService {
     const m = this.store.message(id)
     const lv = this.live.get(id)
     if (!m) return
+    this.ledger.record({ ev: 'result', at: Date.now(), accountId: acc, platform: m.platform ?? '?', status, messageId: id })
     if (lv) {
       lv.turnEnded = true
       lv.lastActivity = Date.now()
@@ -1137,9 +1280,69 @@ export class ChatService implements IChatService {
     lv.settle?.()
   }
 
-  private onSignal(acc: string, msg: Extract<CapUp, { type: 'hello' | 'quota' | 'needs_login' | 'captcha' | 'identity' }>): void {
+  /**
+   * 风控（FIXPLAN #37 P0-1，所有平台同一套）：
+   *  - 封号 / 禁言 → 账号永久停用（到期也不自动恢复），横幅 + 系统通知，只能用户手动启用；
+   *  - 风控挑战 / 验证码 / 限流 / 环境异常 → 停止该账号所有自动用途 24 小时（手动消息也先提示去原网页处理）；
+   *  两者都退出自动使用，直到用户手动恢复；还没开始回合的发送立即结束，且不换号重试、不自动追发。
+   *  登录流程里的验证码（账号处于需要登录状态）是正常现象，只记账本不处置。
+   *  二次确认（FIXPLAN #38）：封号 / 禁言类信号若不是平台明确的风控错误码（definitive），需同一账号 10 分钟内第二个独立信号
+   *  （另一接口或页面文案）才永久停用；否则只记账本（level=suspect）+ 提示「疑似」，不停用、不打断当前发送。
+   */
+  onRisk(acc: string, hit: { kind?: RiskKind; reason: string; until?: number; evidence?: string; simulated?: boolean; definitive?: boolean; endpoint?: string; source?: 'net' | 'page' }): void {
+    const accounts = this.deps.accounts
+    const a = accounts.get(acc)
+    let kind: RiskKind = hit.kind ?? 'captcha'
+    if (!a) return
+    const loginFlow = a.status === 'needs_login' && severityOf(kind) === 'hold' && (kind === 'captcha' || kind === 'challenge')
+    if (loginFlow) {
+      console.info(`[风控] ${a.platform} ${a.label} 登录流程中的验证（${hit.reason}），不处置`)
+      this.ledger.record({ ev: 'risk', at: Date.now(), accountId: acc, platform: a.platform, kind, level: 'ignored', reason: hit.reason, ...(hit.evidence ? { evidence: hit.evidence } : {}) })
+      return
+    }
+    const where = { ...(hit.endpoint ? { endpoint: hit.endpoint } : {}), ...(hit.source ? { source: hit.source } : {}) }
+    if (severityOf(kind) === 'ban' && !hit.definitive) {
+      const c = this.riskConfirm.observe(acc, { kind, channel: riskChannel(hit.endpoint, hit.source), at: Date.now(), reason: hit.reason, ...(hit.until ? { until: hit.until } : {}), ...(hit.evidence ? { evidence: hit.evidence } : {}) })
+      if (!c.confirmed) {
+        this.ledger.record({ ev: 'risk', at: Date.now(), accountId: acc, platform: a.platform, kind, level: 'suspect', reason: hit.reason, ...(hit.evidence ? { evidence: hit.evidence } : {}), ...where, ...(hit.simulated ? { simulated: true } : {}) })
+        accounts.suspectRisk?.(acc, { kind, reason: hit.reason, ...(hit.evidence ? { evidence: hit.evidence } : {}), ...(hit.endpoint ? { endpoint: hit.endpoint } : {}) })
+        if (!accounts.suspectRisk) console.warn(`[风控] ${a.platform} ${a.label} 疑似：${hit.reason}（${hit.evidence ?? kind}），单一信号，未停用`)
+        return
+      }
+      hit = { ...hit, kind: c.kind, reason: `${c.reason}（两个独立信号确认）`, evidence: c.evidence, ...(c.until ? { until: c.until } : {}) }
+      kind = c.kind
+    }
+    const lock = accounts.applyRisk?.(acc, { kind, reason: hit.reason, ...(hit.until ? { until: hit.until } : {}), ...(hit.evidence ? { evidence: hit.evidence } : {}), ...(hit.simulated ? { simulated: true } : {}) })
+    this.ledger.record({ ev: 'risk', at: Date.now(), accountId: acc, platform: a.platform, kind, level: severityOf(kind), reason: hit.reason, ...(hit.evidence ? { evidence: hit.evidence } : {}), ...where, ...(hit.simulated ? { simulated: true } : {}) })
+    if (!lock && !accounts.applyRisk) {
+      // 没有风控锁能力的宿主（单测桩）：沿用冷却
+      accounts.setStatus(acc, 'cooldown', `${RISK_TEXT_PREFIX}：${hit.reason}，请打开原网页处理`, Date.now() + RISK_COOLDOWN_MS)
+    }
+    for (const lv of this.live.values()) if (lv.accountId === acc) lv.risk = true
+    this.settleBlocked(acc, `网页风控：${hit.reason}`)
+  }
+
+  private onSignal(acc: string, msg: Extract<CapUp, { type: 'hello' | 'quota' | 'needs_login' | 'captcha' | 'risk' | 'identity' }>): void {
     const accounts = this.deps.accounts
     switch (msg.type) {
+      case 'risk': {
+        if (msg.cleared) {
+          // 风控锁只由用户手动解除（侧栏「恢复自动使用」）；提示消失只记日志
+          const a = accounts.get(acc)
+          if (a?.risk) console.info(`[风控] ${a.platform} ${a.label} 原网页上的风控提示已消失（需用户手动恢复自动使用）`)
+          return
+        }
+        this.onRisk(acc, {
+          ...(msg.kind ? { kind: msg.kind } : {}),
+          reason: msg.reason || '网页风控提示',
+          ...(msg.until ? { until: msg.until } : {}),
+          ...(msg.evidence ? { evidence: msg.evidence } : {}),
+          ...(msg.definitive ? { definitive: true } : {}),
+          ...(msg.endpoint ? { endpoint: msg.endpoint } : {}),
+          ...(msg.source ? { source: msg.source } : {})
+        })
+        return
+      }
       case 'quota': {
         // 有恢复时间就用，没有按 1 小时冷却；冷却中自动轮询会跳过它，侧栏显示限额
         const until = msg.until && msg.until > Date.now() ? msg.until : Date.now() + QUOTA_DEFAULT_COOLDOWN_MS
@@ -1161,8 +1364,7 @@ export class ChatService implements IChatService {
         this.settleBlocked(acc, '账号需要登录')
         return
       case 'captcha':
-        accounts.setStatus(acc, 'needs_login', '需要完成人机验证')
-        this.settleBlocked(acc, '页面出现人机验证')
+        this.onRisk(acc, { kind: 'captcha', reason: '网页要求完成人机验证' })
         return
       case 'identity':
         if (msg.identity) accounts.setIdentity(acc, msg.identity)
@@ -1462,4 +1664,10 @@ export class PageWaitTracker {
         return this.lastRespAt ? '页面状态未知' : '页面没有应答'
     }
   }
+}
+
+/** 文本类附件（敏感话题检查读取内容） */
+function isTextMime(mime: string | undefined, name: string): boolean {
+  if (/^text\//i.test(mime || '') || /json|xml|yaml|javascript|typescript|csv|markdown/i.test(mime || '')) return true
+  return /\.(txt|md|markdown|csv|tsv|json|ya?ml|xml|html?|log|conf|cfg|ini|toml|js|ts|py|sh|rb|go|java|c|cpp|h|rs|sql)$/i.test(name)
 }

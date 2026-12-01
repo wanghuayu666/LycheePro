@@ -1,4 +1,5 @@
 import { mkdtempSync } from 'node:fs'
+import { SendPacer } from '../pacing'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -95,7 +96,8 @@ function setup() {
     preamble: () => PRE,
     agentNotice: () => NOTICE,
     agentNames: () => ['Hermes'],
-    hub: hub as never
+    hub: hub as never,
+    pacer: new SendPacer(undefined, undefined, true)
   })
   hub.svc = svc
   return { svc, hub }
@@ -109,6 +111,8 @@ afterEach(() => {
 
 const AUTO: AgentTarget = { kind: 'auto' }
 const PIN: AgentTarget = { kind: 'agent', agentId: 'x' }
+/** 必须派单档的原话（本机路径） */
+const MUST = '看看 ~/a.txt'
 
 async function send(svc: any, conversationId: string, accountId: string, agent: AgentTarget, text = '你好'): Promise<LzMessage> {
   return svc.sendAndWait({ conversationId, text, route: { kind: 'account', accountId }, strict: true, agent })
@@ -135,19 +139,31 @@ describe('按账号决定附什么（纯函数）', () => {
 })
 
 describe('ChatService：按账号告知执行端', () => {
+  it('只在确需派单时附协作前言（FIXPLAN #37）：由你判断档不附前言、不发码，账号仍记为不知道协议', async () => {
+    const { svc, hub } = setup()
+    live.push(svc)
+    const cid = svc.create().id
+    const m = await send(svc, cid, 'A', AUTO)
+    expect(hub.sent[0]!.text).toBe('你好')
+    expect(m.taskCode).toBeUndefined()
+    expect(svc.conversations().find((c: any) => c.id === cid).agentAnnouncedBy?.A).toBeUndefined()
+    await send(svc, cid, 'A', AUTO, MUST)
+    expect(hub.sent[1]!.text.startsWith(PRE)).toBe(true)
+    expect(hub.sent[1]!.text).toMatch(/必须派单/)
+  })
   it('换执行端后，每个账号都收到变更说明；之后不再重复', async () => {
     const { svc, hub } = setup()
     live.push(svc)
     const cid = svc.create().id
-    await send(svc, cid, 'A', AUTO)
-    await send(svc, cid, 'B', AUTO)
+    await send(svc, cid, 'A', AUTO, MUST)
+    await send(svc, cid, 'B', AUTO, MUST)
     expect(hub.sent[0]!.text.startsWith(PRE)).toBe(true)
     expect(hub.sent[1]!.text.startsWith(PRE)).toBe(true)
-    await send(svc, cid, 'A', PIN)
-    await send(svc, cid, 'B', PIN)
+    await send(svc, cid, 'A', PIN, MUST)
+    await send(svc, cid, 'B', PIN, MUST)
     expect(hub.sent[2]!.text.startsWith(NOTICE)).toBe(true)
     expect(hub.sent[3]!.text.startsWith(NOTICE)).toBe(true)
-    await send(svc, cid, 'B', PIN)
+    await send(svc, cid, 'B', PIN, MUST)
     expect(hub.sent[4]!.text.startsWith('【荔枝 · 任务码')).toBe(true)
     const conv = svc.conversations().find((c: any) => c.id === cid)
     expect(conv.agentAnnouncedBy).toEqual({ A: 'agent:x', B: 'agent:x' })
@@ -158,12 +174,12 @@ describe('ChatService：按账号告知执行端', () => {
     const { svc, hub } = setup()
     live.push(svc)
     const cid = svc.create().id
-    await send(svc, cid, 'A', AUTO)
+    await send(svc, cid, 'A', AUTO, MUST)
     hub.failNext = true
-    const failed = await send(svc, cid, 'A', PIN)
+    const failed = await send(svc, cid, 'A', PIN, MUST)
     expect(failed.status).toBe('error')
     expect(svc.conversations().find((c: any) => c.id === cid).agentAnnouncedBy).toEqual({ A: 'auto' })
-    await send(svc, cid, 'A', PIN)
+    await send(svc, cid, 'A', PIN, MUST)
     expect(hub.sent.at(-1)!.text.startsWith(NOTICE)).toBe(true)
   })
 
@@ -171,15 +187,15 @@ describe('ChatService：按账号告知执行端', () => {
     const { svc, hub } = setup()
     live.push(svc)
     const cid = svc.create().id
-    await send(svc, cid, 'A', AUTO)
+    await send(svc, cid, 'A', AUTO, MUST)
     hub.landOn = `${HOME}/fff999`
-    const m = await send(svc, cid, 'A', AUTO)
+    const m = await send(svc, cid, 'A', AUTO, MUST)
     expect(hub.sent[1]!.text.startsWith('【荔枝 · 任务码')).toBe(true)
     expect(m.nativeUrl).toBe(`${HOME}/fff999`)
     const conv = svc.conversations().find((c: any) => c.id === cid)
     expect(conv.agentAnnouncedBy.A).toBe('unknown')
     expect(conv.nativeThreads.A).toBe(`${HOME}/fff999`)
-    await send(svc, cid, 'A', AUTO)
+    await send(svc, cid, 'A', AUTO, MUST)
     expect(hub.sent[2]!.text.startsWith(PRE)).toBe(true)
   })
 
@@ -187,10 +203,10 @@ describe('ChatService：按账号告知执行端', () => {
     const { svc, hub } = setup()
     live.push(svc)
     const cid = svc.create().id
-    await send(svc, cid, 'A', AUTO)
+    await send(svc, cid, 'A', AUTO, MUST)
     hub.url.A = HOME
     hub.bounceAfterOpen = true
-    await send(svc, cid, 'A', AUTO)
+    await send(svc, cid, 'A', AUTO, MUST)
     expect(hub.sent[1]!.text.startsWith(PRE)).toBe(true)
   })
 
@@ -229,7 +245,8 @@ describe('ChatService：派单提醒（内部消息）', () => {
     live.push(svc)
     const cid = svc.create().id
     const first = await send(svc, cid, 'A', AUTO)
-    expect(first.taskIntent).toBe('judge')
+    // 由你判断档且账号不知道协议：不附前言、不发码（FIXPLAN #37）
+    expect(first.taskIntent).toBeUndefined()
     await svc.sendInternal({ conversationId: cid, accountId: 'A', text: '回传', allowTasks: true })
     expect(hub.sent.at(-1)!.text).toMatch(/如需派单/)
     svc.appendBlock(first.id, { kind: 'error', id: 'k', message: 'x', dispatch: true, action: 'ask' })

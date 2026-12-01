@@ -374,12 +374,46 @@ export interface AccountInfo {
   /** 网页是否常驻（已载入）；false = 休眠，下次用时自动载入 */
   resident?: boolean
   proxy?: string
+  /** 出口时区（IANA）；未设置 = 系统值（FIXPLAN #38） */
+  timezone?: string
+  /** 出口语言（BCP 47，如 en-US）；未设置 = 系统值 */
+  locale?: string
   createdAt: number
   cooldownUntil?: number
   /** 档位：hot 显示中 / 回复中；warm 网页活着但已节流摘下；cold 没有网页，只留登录数据（FIXPLAN #34） */
   tier?: 'hot' | 'warm' | 'cold'
   /** 正在唤醒（冷 → 暖 / 热，打开网页中或排队等预热） */
   waking?: boolean
+  /** 风控锁（FIXPLAN #37）：ban = 封号 / 禁言 → 已永久停用；hold = 风控挑战 / 验证码 / 限流 → 暂停 24 小时 */
+  risk?: AccountRisk
+  /**
+   * 不参与自动使用（轮询 / 广播 / Agent 派单 / 自动回传 / 追发 / 开发端口）的原因：
+   * risk = 出现过风控信号，直到用户点「恢复自动使用」；level = 高风险平台默认不参与（配置表），用户点「恢复自动使用」可放开
+   */
+  autoOff?: 'risk' | 'level'
+  /** 地区（配置表 + 账号标记）：cn = 国内平台（发往它的内容强制做敏感话题拦截） */
+  region?: 'cn' | 'global'
+  /** 平台风险等级（配置表）：high = 默认不参与自动使用 */
+  riskLevel?: 'high' | 'normal'
+}
+
+/** 账号风控锁（FIXPLAN #37） */
+export interface AccountRisk {
+  level: 'ban' | 'hold'
+  kind: import('./riskProfile').RiskKind
+  reason: string
+  /** 识别时间 */
+  at: number
+  /** 平台给的到期时间（如禁言到期）；ban 到期也不自动恢复 */
+  until?: number
+  /** hold：暂停到这个时间（24 小时）；期间所有发送（含手动）都先提示用户去原网页处理 */
+  holdUntil?: number
+  /** 证据（字段名 / 错误码），不含用户数据 */
+  evidence?: string
+  /** 本地模拟信号（开发验证用） */
+  simulated?: boolean
+  /** 用户已在横幅上点过「知道了」 */
+  ackAt?: number
 }
 
 /* ------------------------------------------------------------------ */
@@ -563,6 +597,11 @@ export interface AppSettings {
   directDispatch: boolean
   /** 开发调试控制端口（127.0.0.1），0 = 关闭；荔枝Pro 默认 17322（旧版荔枝 17321），两个应用可同时开 */
   devPort: number
+  /**
+   * 开发开关（FIXPLAN #37 P0-4）：允许开发端口 /send、/eval 作用于网页 AI 账号页（默认关）。
+   * 也可用环境变量 LIZHI_DEV_ACCOUNTS=1 临时打开。打开后 /send 仍受全部风控 / 敏感内容 / 节奏规则约束。
+   */
+  devAccountAccess?: boolean
   /** 左侧网页 AI 分组 */
   accountGroups: AccountGroup[]
   /** 界面布局（可选；读不到时用默认宽度） */

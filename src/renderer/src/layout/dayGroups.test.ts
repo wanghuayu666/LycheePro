@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dayLabel, groupByDay, msToMidnight } from './dayGroups'
+import { dayLabel, groupByDay, msToMidnight, parseTodayOpen } from './dayGroups'
 
 const at = (s: string) => new Date(s).getTime()
 
@@ -29,5 +29,19 @@ describe('会话按日期收纳', () => {
     expect(r.days[0]!.label).toBe('昨天 · 11月29日')
     expect(dayLabel('2026-11-27', now)).toBe('11月27日')
     expect(msToMidnight(at('2026-11-29T23:59:59'))).toBeLessThan(2000)
+  })
+  it('「今天」组展开状态：默认展开，只有存了 0 才收起', () => {
+    expect(parseTodayOpen(null)).toBe(true)
+    expect(parseTodayOpen(undefined)).toBe(true)
+    expect(parseTodayOpen('1')).toBe(true)
+    expect(parseTodayOpen('坏值')).toBe(true)
+    expect(parseTodayOpen('0')).toBe(false)
+  })
+  it('今天的会话（含时钟偏差的未来时间）归入「今天」组，跨零点后进「昨天」', () => {
+    const r = groupByDay([{ id: 'f', updatedAt: at('2026-11-29T23:00:00') }, { id: 't', updatedAt: at('2026-11-29T00:00:01') }], () => false, at('2026-11-29T08:00:00'))
+    expect(r.today.map((c) => c.id)).toEqual(['f', 't'])
+    const r2 = groupByDay([{ id: 't', updatedAt: at('2026-11-29T00:00:01') }], () => false, at('2026-11-30T00:00:00'))
+    expect(r2.today).toEqual([])
+    expect(r2.days[0]!.key).toBe('2026-11-29')
   })
 })

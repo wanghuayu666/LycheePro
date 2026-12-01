@@ -17,6 +17,7 @@ import { Composer, type ComposerHandle } from './Composer'
 import { accountConn, accountStatusText, accountTitle, accountWho } from './logic'
 import { MessageRow } from './MessageRow'
 import { readyBadge } from './readyBadge'
+import { RiskBanner } from './RiskBanner'
 
 const EMPTY: LzMessage[] = []
 
@@ -317,6 +318,7 @@ export function ChatView() {
   return (
     <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-main" {...onDrag}>
       <Header filter={filter} setFilter={setFilter} participants={participants} />
+      <RiskBanner />
 
       {visible.length === 0 && !loading ? (
         filter ? <p className="flex-1 pt-16 text-center text-[13px] text-ink-secondary">这个网页 AI 在本会话里还没有回复</p> : <EmptyState />

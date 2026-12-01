@@ -5,7 +5,9 @@
  */
 import { sameThread } from '../../../shared/thread'
 import { PLATFORM_HOME } from '@shared/types'
+import { beforeSendDelay, lookDelay, pickClickPoint, planWheel } from '../../../shared/humanize'
 import { hostInput, log, sleep } from './bridge'
+import { stealth } from './stealth'
 import { findButtonByText, findFirst, findLive, findSend, findVisible, qsa, type Site, textOf, visible } from './sites'
 
 export interface SendFile {
@@ -68,58 +70,195 @@ function setNativeValue(el: HTMLTextAreaElement | HTMLInputElement, v: string): 
   el.dispatchEvent(new Event('change', { bubbles: true }))
 }
 
-/** 填字：textarea 原生 setter；富文本 paste 事件 → execCommand insertText → 主进程可信输入 → 直接改 DOM */
+/* ------------------------------------------------------------------ 可信输入（主进程 insertText / sendInputEvent，isTrusted） */
+
+const rand = (a: number, b: number): number => Math.round(a + Math.random() * (b - a))
+
+/**
+ * 点 p 是否落在元素上（没被别的元素挡住、在视口里）。
+ * loose（输入框用）：落在输入框所在的输入区里（占位文字层、编辑器外壳等）也算 —— 真人点占位文字同样会聚焦输入框。
+ */
+function hits(el: HTMLElement, p: { x: number; y: number }, loose = false): boolean {
+  if (p.x < 0 || p.y < 0 || p.x >= window.innerWidth || p.y >= window.innerHeight) return false
+  const hit = document.elementFromPoint(p.x, p.y)
+  if (!hit) return false
+  if (hit === el || el.contains(hit) || hit.contains(el)) return true
+  if (!loose) return false
+  const shell = el.parentElement?.parentElement
+  return !!shell && shell.contains(hit) && !hit.closest('button, a, [role="button"], input[type="file"]')
+}
+
+/**
+ * 点击落点（视口坐标）：目标内随机（横 25–75%、纵 30–70%，不是正中心），最多试 4 次；
+ * 都被挡住时退回中心点；中心也不行返回 null
+ */
+function clickPointOf(el: HTMLElement, loose = false): { x: number; y: number } | null {
+  const r = el.getBoundingClientRect()
+  if (r.width < 2 || r.height < 2) return null
+  for (let i = 0; i < 4; i++) {
+    const p = pickClickPoint(r)
+    if (hits(el, p, loose)) return p
+  }
+  const c = { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + Math.min(r.height / 2, 40)) }
+  return hits(el, c, loose) ? c : null
+}
+
+/** 诊断：输入框中心点上是什么元素（只记标签与 class 前 40 字，不记内容） */
+function coverOf(el: HTMLElement): string {
+  const r = el.getBoundingClientRect()
+  const x = Math.round(r.left + r.width / 2)
+  const y = Math.round(r.top + Math.min(r.height / 2, 40))
+  const h = document.elementFromPoint(x, y)
+  const rect = `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}×${Math.round(r.height)}，视口 ${window.innerWidth}×${window.innerHeight}`
+  return h ? `${rect}，中心是 ${h.tagName.toLowerCase()}.${String(h.className || '').slice(0, 40)}` : `${rect}，中心无元素`
+}
+
+/** 元素不在视口里时用真实滚轮滚过去（滚轮事件 isTrusted）；滚不动再退回 scrollIntoView 并记日志 */
+async function ensureInView(el: HTMLElement, what: string): Promise<void> {
+  const inView = (): boolean => {
+    const r = el.getBoundingClientRect()
+    return r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth && r.height > 0
+  }
+  if (inView()) return
+  const r = el.getBoundingClientRect()
+  const dy = Math.round(r.top + r.height / 2 - window.innerHeight * (0.4 + Math.random() * 0.2))
+  const x = Math.round(Math.min(window.innerWidth - 4, Math.max(4, r.left + r.width / 2)))
+  const y = Math.round(window.innerHeight * (0.35 + Math.random() * 0.3))
+  let ok = false
+  for (const st of planWheel(dy)) {
+    ok = await hostInput({ action: 'wheel', x, y, dy: st.dy })
+    if (!ok) break
+    await sleep(st.dt)
+    if (inView()) break
+  }
+  await sleep(60)
+  if (!inView()) {
+    log('warn', `[输入] ${what}：滚轮未能滚到可见，退回 scrollIntoView`)
+    el.scrollIntoView({ block: 'nearest' })
+  }
+}
+
+/** 可信点击（鼠标轨迹 + 目标内随机落点）；不可用返回 false */
+async function trustedClickEl(el: HTMLElement, what = '元素'): Promise<boolean> {
+  await ensureInView(el, what)
+  const p = clickPointOf(el)
+  if (!p) return false
+  return hostInput({ action: 'click', ...p, vw: window.innerWidth, vh: window.innerHeight })
+}
+
+/** 点元素：可信点击为主，不可用时退回脚本点击并记日志 */
+async function clickEl(el: HTMLElement, what: string): Promise<void> {
+  if (await trustedClickEl(el, what)) return
+  log('warn', `[输入] ${what}：可信点击不可用，退回脚本点击`)
+  el.click()
+}
+
+/** 可信输入的等待上限（拟人输入：短消息打字 ≤1.5 秒、长消息一次粘贴；一次插入时每个换行是一次可信 Shift+Enter）
+ *  与 main/capture/typing.ts typingBudgetMs 同一公式（宽松上限，只用于超时判断） */
+function typingBudget(text: string): number {
+  const lines = (text.match(/\r\n|\r|\n/g) || []).length
+  return 15_000 + Math.min(text.length, 200_000) / 20 + Math.min(lines, 2000) * 200
+}
+
+/** 最近一次填字方式（日志用） */
+let lastFillVia: 'trusted' | 'trusted-insert' | 'synthetic' | 'none' = 'none'
+
+/** 可信填字：可信点击输入框聚焦 → 全选已有内容 → 主进程拟人输入（via=insert 时一次插入） */
+async function trustedFill(site: Site, el: HTMLElement, text: string, via: 'auto' | 'insert'): Promise<boolean> {
+  // 新对话页刚切换时输入框可能还在过渡（被动画层盖住）：最多再等 3 × 150ms
+  let p = clickPointOf(el, true)
+  for (let i = 0; !p && i < 3; i++) {
+    await sleep(150)
+    p = clickPointOf(el, true)
+  }
+  if (p) await hostInput({ action: 'click', ...p, vw: window.innerWidth, vh: window.innerHeight })
+  else log('warn', `[输入] 输入框被遮挡（${coverOf(el)}），无法可信点击，改用脚本聚焦`)
+  await sleep(rand(40, 120))
+  const active = document.activeElement
+  if (active !== el && !(active && el.contains(active))) {
+    if (p) log('info', '[输入] 可信点击后输入框未获得焦点，脚本聚焦兜底')
+    el.focus()
+  }
+  if (normalize(inputText(el))) selectAll(el)
+  if (!(await hostInput({ action: 'type_text', text, via }, typingBudget(text)))) return false
+  // 粘贴由编辑器异步处理：最多等 600ms 看内容到位
+  const deadline = Date.now() + 600
+  for (;;) {
+    await sleep(rand(60, 120))
+    const cur = findInput(site) ?? el
+    if (filled(cur, text)) return true
+    if (Date.now() > deadline) return false
+  }
+}
+
+/** 填字：可信拟人输入为主；没生效时可信一次插入重试；仍不行退回合成事件（textarea 原生 setter；富文本 paste → execCommand → 直接改 DOM），并记日志 */
 export async function fillText(site: Site, text: string): Promise<boolean> {
   const el = findInput(site)
   if (!el) return false
-  el.scrollIntoView({ block: 'center' })
-  if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
-    el.focus()
-    setNativeValue(el, text)
-    await sleep(30)
-    if (filled(el, text)) return true
-    selectAll(el)
-    if (await hostInput({ action: 'insert_text', text })) {
-      await sleep(80)
-      if (filled(el, text)) return true
-    }
-    return filled(el, text)
+  await ensureInView(el, '输入框')
+  if (await trustedFill(site, el, text, 'auto')) {
+    lastFillVia = 'trusted'
+    return true
   }
-  if (!isEditable(el)) return false
-  clearInput(el)
+  const again = findInput(site) ?? el
+  log('warn', '[输入] 拟人输入未生效，改用可信一次插入重试')
+  if (await trustedFill(site, again, text, 'insert')) {
+    lastFillVia = 'trusted-insert'
+    return true
+  }
+  log('warn', '[输入] 可信输入未生效，退回合成事件填字')
+  lastFillVia = 'synthetic'
+  const cur = findInput(site) ?? el
+  if (cur instanceof HTMLTextAreaElement || cur instanceof HTMLInputElement) {
+    cur.focus()
+    setNativeValue(cur, text)
+    await sleep(30)
+    return filled(cur, text)
+  }
+  if (!isEditable(cur)) return false
+  clearInput(cur)
   // 1. 粘贴事件（ProseMirror / Quill / Lexical 都处理 paste，保留换行）
   try {
     const dt = new DataTransfer()
     dt.setData('text/plain', text)
-    el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }))
+    cur.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }))
   } catch {
     /* ignore */
   }
   await sleep(40)
-  if (filled(el, text)) return true
+  if (filled(cur, text)) return true
   // 2. execCommand
-  clearInput(el)
+  clearInput(cur)
   document.execCommand('insertText', false, text)
   await sleep(40)
-  if (filled(el, text)) return true
-  // 3. 主进程可信输入（isTrusted）
-  clearInput(el)
-  selectAll(el)
-  if (await hostInput({ action: 'insert_text', text }, 8000)) {
-    await sleep(120)
-    if (filled(el, text)) return true
-  }
-  // 4. 直接改 DOM
-  el.replaceChildren(
+  if (filled(cur, text)) return true
+  // 3. 直接改 DOM
+  cur.replaceChildren(
     ...text.split('\n').map((ln) => {
       const p = document.createElement('p')
       p.textContent = ln || '\u200b'
       return p
     })
   )
-  el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: text }))
+  cur.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: text }))
   await sleep(40)
-  return filled(el, text)
+  return filled(cur, text)
+}
+
+function fillViaText(): string {
+  return lastFillVia === 'trusted' ? '可信拟人输入' : lastFillVia === 'trusted-insert' ? '可信一次插入' : '合成事件'
+}
+
+/** 距离页面加载完成的毫秒数（还没加载完 = 0；拿不到计时 = 很大，不等） */
+function msSinceLoad(): number {
+  try {
+    const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+    const end = nav?.loadEventEnd || nav?.domContentLoadedEventEnd || 0
+    if (!end) return document.readyState === 'complete' ? 1e9 : 0
+    return Math.max(0, performance.now() - end)
+  } catch {
+    return 1e9
+  }
 }
 
 function dataUrlToFile(f: SendFile): File {
@@ -152,21 +291,24 @@ export async function attachFiles(site: Site, files: SendFile[]): Promise<boolea
     // Gemini 等：先点上传菜单让 input 出现（不打开系统对话框：input.click 被拦截）
     const btn = findButtonByText(/^(upload|上传|添加文件|add files|attach|附件|\+)$/i) || findFirst(['button[aria-label*="upload" i]', 'button[aria-label*="上传"]', 'button[aria-label*="Add files" i]', 'button[aria-label*="Attach" i]'])
     if (btn) {
-      const origClick = HTMLInputElement.prototype.click
-      HTMLInputElement.prototype.click = function (this: HTMLInputElement) {
-        if (this.type !== 'file') return origClick.call(this)
-        fileInput = this
-      }
+      // 临时拦截 input[type=file].click（不弹系统文件对话框）；经 stealth 改写、用完即撤销
+      const undo = stealth().hookMethod(HTMLInputElement.prototype, 'click', (orig, self, args) => {
+        if (self instanceof HTMLInputElement && self.type === 'file') {
+          fileInput = self
+          return undefined
+        }
+        return Reflect.apply(orig, self, args)
+      })
       try {
-        btn.click()
+        await clickEl(btn, '上传菜单')
         await sleep(300)
         const item = findButtonByText(/^(upload files?|上传文件|从计算机上传|from computer)/i)
         if (item) {
-          item.click()
+          await clickEl(item, '上传文件菜单项')
           await sleep(300)
         }
       } finally {
-        HTMLInputElement.prototype.click = origClick
+        undo()
       }
       if (!fileInput) fileInput = findFirst(site.fileInput) as HTMLInputElement | null
     }
@@ -257,39 +399,33 @@ async function waitComposerReady(site: Site, ms: number): Promise<void> {
   }
 }
 
-/** 用主进程的真实鼠标事件点发送按钮（脚本 click 被页面忽略时） */
+/** 用主进程的真实鼠标事件点发送按钮 */
 async function trustedClickSend(site: Site): Promise<boolean> {
   const found = findSend(site, findInput(site))
   if (!found || found.disabled) return false
-  const btn = found.el
-  btn.scrollIntoView({ block: 'nearest' })
-  const r = btn.getBoundingClientRect()
-  return hostInput({ action: 'click', x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) })
+  return trustedClickEl(found.el, '发送按钮')
 }
 
-async function clickSend(site: Site, hasFiles: boolean): Promise<boolean> {
+/** 点发送：可信点击为主，不可用时退回脚本点击（记日志） */
+async function clickSend(site: Site, hasFiles: boolean): Promise<'trusted' | 'script' | false> {
   await waitUploads(site, hasFiles ? 120_000 : 3000)
   const found = findSend(site, findInput(site))
-  if (found && !found.disabled) {
-    found.el.click()
-    return true
-  }
-  return false
+  if (!found || found.disabled) return false
+  if (await trustedClickEl(found.el, '发送按钮')) return 'trusted'
+  log('warn', '[输入] 发送按钮可信点击不可用，退回脚本点击')
+  found.el.click()
+  return 'script'
 }
 
-/** 回车兜底：先让页面与输入框拿到焦点，再发可信 Enter；不行再在页面内派发 keydown / 提交表单 */
+/** 回车兜底：输入框拿到焦点（页面焦点由主进程模拟，不调 window.focus 以免抢窗口），再发可信 Enter；不行再在页面内派发 keydown / 提交表单 */
 async function enterFallback(site: Site): Promise<void> {
   const el = findInput(site)
-  try {
-    window.focus()
-  } catch {
-    /* ignore */
-  }
   el?.focus()
   const ok = await hostInput({ action: 'key', key: 'Enter' })
   await sleep(150)
   const still = findInput(site)
   if (!ok || (still && normalize(inputText(still)).length >= 4)) {
+    log('warn', '[输入] 可信回车未生效，退回合成回车 / 提交表单')
     still?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }))
     const form = still?.closest('form') as HTMLFormElement | null
     if (form && typeof form.requestSubmit === 'function') {
@@ -320,25 +456,40 @@ export async function sendMessage(site: Site, text: string, files: SendFile[], o
   const input = await waitFor(() => findInput(site), 15000)
   if (!input) throw new Error('找不到输入框（页面可能未登录或未加载完成）')
   await waitComposerReady(site, 4000)
+  // 页面刚加载完不立即动手：从加载完成算起 300–900ms「看一眼」（已经过去的时间不再等，与页面加载并行）
+  const look = lookDelay(msSinceLoad())
+  if (look > 0) await sleep(look)
   if (options) await applyToggles(site, options)
   if (files.length && !(await attachFiles(site, files))) throw new Error('附件上传失败')
   if (!(await fillText(site, text))) throw new Error('无法在输入框中填入文字')
-  await sleep(60)
-  if (!(await clickSend(site, files.length > 0))) {
+  // 像人一样停顿一下再发（偶发多停一下）
+  await sleep(beforeSendDelay())
+  const how = await clickSend(site, files.length > 0)
+  if (!how) {
     log('warn', '没找到可用的发送按钮，改用回车发送')
     await enterFallback(site)
   }
-  if (await dispatched(site, text, 6000, netSeen)) return
-  log('warn', '发送未确认，用系统级点击重试')
+  const via = `填字=${fillViaText()}（${text.length} 字），发送=${how === 'trusted' ? '可信点击' : how === 'script' ? '脚本点击' : '回车'}`
+  if (await dispatched(site, text, 6000, netSeen)) {
+    log('info', `[输入] 已发出：${via}`)
+    return
+  }
+  log('warn', `[输入] 发送未确认（${via}），用可信点击重试`)
   if (!(await trustedClickSend(site))) await enterFallback(site)
-  if (await dispatched(site, text, 6000, netSeen)) return
+  if (await dispatched(site, text, 6000, netSeen)) {
+    log('info', '[输入] 已发出（重试：可信点击 / 回车）')
+    return
+  }
   // 还没发出：页面可能刚换到新对话、编辑器重建过，清空后重填一次再发
   log('warn', '发送仍未确认，重填输入框后再发一次')
   await waitComposerReady(site, 5000)
   if (!(await fillText(site, text))) throw new Error('发送未确认（重填输入框失败）')
   await sleep(150)
   if (!(await trustedClickSend(site)) && !(await clickSend(site, false))) await enterFallback(site)
-  if (await dispatched(site, text, 8000, netSeen)) return
+  if (await dispatched(site, text, 8000, netSeen)) {
+    log('info', `[输入] 已发出（重填后：填字=${fillViaText()}）`)
+    return
+  }
   const found = findSend(site, findInput(site))
   if (!found) throw new Error('发送未确认（找不到发送按钮，页面可能改版；回车也没有发出）')
   if (found.disabled) throw new Error('发送未确认（发送按钮是禁用状态，输入框未清空）')
@@ -348,7 +499,7 @@ export async function sendMessage(site: Site, text: string, files: SendFile[], o
 export async function stopGenerating(site: Site): Promise<boolean> {
   const s = findVisible(site.stop)
   if (s) {
-    s.click()
+    await clickEl(s, '停止按钮')
     return true
   }
   await hostInput({ action: 'key', key: 'Escape' })
@@ -359,7 +510,7 @@ export async function stopGenerating(site: Site): Promise<boolean> {
 export async function newChat(site: Site): Promise<{ navigating: boolean }> {
   const btn = findFirst(site.newChat) || findButtonByText(site.newChatText)
   if (btn && visible(btn)) {
-    btn.click()
+    await clickEl(btn, '新对话按钮')
     await sleep(400)
     return { navigating: false }
   }
@@ -399,7 +550,7 @@ export async function applyToggles(site: Site, opts: { deepThink?: boolean; sear
       btn.getAttribute('data-state') === 'checked' ||
       /\b(selected|active|is-active|checked|--selected|toggle-on)\b/i.test(String(btn.className || ''))
     if (on !== v) {
-      btn.click()
+      await clickEl(btn, '开关按钮')
       await sleep(150)
     }
   }

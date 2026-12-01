@@ -10,7 +10,7 @@ export interface IAccountHost {
   list(): AccountInfo[]
   get(id: string): AccountInfo | undefined
   /** 确保账号页面已创建并加载（常驻名额内），返回其 webContents */
-  ensure(id: string): Promise<WebContents | null>
+  ensure(id: string, opts?: { url?: string }): Promise<WebContents | null>
   webContents(id: string): WebContents | null
   session(id: string): Session | null
   /** 主进程 → 页面 */
@@ -20,6 +20,14 @@ export interface IAccountHost {
   /** 由 capture/chat 更新的运行状态（忙碌 / 冷却 / 需要登录…） */
   setStatus(id: string, status: AccountStatus, statusText?: string, cooldownUntil?: number): void
   setIdentity(id: string, identity: string): void
+  /** 风控处置（FIXPLAN #37）：ban → 永久停用；hold → 停自动用途 24 小时；两者都退出自动使用。已有同级锁返回 null */
+  applyRisk?(id: string, hit: { kind: import('@shared/riskProfile').RiskKind; reason: string; until?: number; evidence?: string; simulated?: boolean }): import('@shared/types').AccountRisk | null
+  /** 疑似封号 / 禁言（FIXPLAN #38）：单一非决定性信号，只记日志 + 提示，不停用 */
+  suspectRisk?(id: string, hit: { kind: import('@shared/riskProfile').RiskKind; reason: string; evidence?: string; endpoint?: string }): void
+  /** 视图挂在窗口上（非摘下的空闲视图） */
+  isAttached?(id: string): boolean
+  /** 视图正在主窗口显示 */
+  isShown?(id: string): boolean
   /** 页面截图（L4）；rect 为页面 CSS 像素 */
   capture(id: string, rect?: { x: number; y: number; width: number; height: number }): Promise<Buffer | null>
   registerIpc(): void

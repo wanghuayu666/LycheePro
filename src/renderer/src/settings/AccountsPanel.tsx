@@ -182,7 +182,11 @@ export function AccountsPanel() {
                         <span className="truncate">{host(a.platform)}</span>
                       </p>
                     )}
-                    {a.proxy && <p className="truncate font-mono text-[10.5px] text-ink-muted">代理 · {a.proxy.replace(/\/\/[^@/]*@/, '//***@')}</p>}
+                    {(a.proxy || a.timezone || a.locale) && (
+                      <p className="truncate font-mono text-[12px] text-ink-secondary" title="在「设置 → 代理 / 时区 / 语言」里修改">
+                        {[a.proxy ? `代理 · ${a.proxy.replace(/\/\/[^@/]*@/, '//***@')}` : '直连', a.timezone ? `时区 ${a.timezone}` : '', a.locale ? `语言 ${a.locale}` : ''].filter(Boolean).join(' · ')}
+                      </p>
+                    )}
                   </div>
                   <StatusBadge status={conn} label={accountStatusText(a)} />
                   <SwitchPill

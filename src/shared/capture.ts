@@ -34,10 +34,35 @@ export type CapUp =
   | { type: 'quota'; until?: number; text?: string }
   | { type: 'needs_login' }
   | { type: 'captcha' }
+  /**
+   * 风控信号（验证码 / 环境不安全 / 异常访问 / 请求过于频繁 / 拦截自动化）：主进程让该账号进入风控冷却、停止自动发送。
+   * cleared=true：页面上的风控提示已消失（用户在原网页处理完）。
+   */
+  | { type: 'risk'; kind?: import('./riskProfile').RiskKind; reason?: string; cleared?: boolean; until?: number; evidence?: string; source?: 'net' | 'page'; endpoint?: string; definitive?: boolean }
   | { type: 'identity'; identity: string; model?: string }
   | { type: 'reply'; reqId: string; ok: boolean; result?: unknown; error?: string }
-  /** 可信输入兜底（主进程用 webContents.insertText / sendInputEvent 操作页面），结果经 CapDown.host_reply 返回 */
-  | { type: 'input_request'; reqId: string; action: 'insert_text' | 'key' | 'click'; text?: string; key?: string; x?: number; y?: number }
+  /**
+   * 可信输入（主进程用 webContents.insertText / sendInputEvent 操作页面，isTrusted），结果经 CapDown.host_reply 返回。
+   * type_text：拟人输入（FIXPLAN #38：短消息按字打、长消息一次可信粘贴，见 shared/humanize.ts）；insert_text：一次插入（多行时行间 Shift+Enter）。
+   * via=insert：本次不走打字 / 粘贴，直接一次插入（粘贴没生效时的重试）。
+   * click：鼠标沿贝塞尔轨迹移到 (x,y) 再按下 / 抬起；vw / vh 为视口尺寸（无上次鼠标位置时选起点用）。
+   * wheel：在 (x,y) 处滚 dy 像素（真实滚轮事件，正数向下）。
+   * hidden：页面当前 document.visibilityState 为 hidden（主进程此时不模拟焦点，避免「hidden 却有焦点」的矛盾组合）。
+   */
+  | {
+      type: 'input_request'
+      reqId: string
+      action: 'insert_text' | 'type_text' | 'key' | 'click' | 'wheel'
+      text?: string
+      key?: string
+      x?: number
+      y?: number
+      via?: 'auto' | 'insert'
+      vw?: number
+      vh?: number
+      dy?: number
+      hidden?: boolean
+    }
   | { type: 'log'; level: 'info' | 'warn' | 'error'; text: string }
   /**
    * 沙盒 iframe 组件的完整文档（页面发给组件 iframe 的 HTML，原样）。

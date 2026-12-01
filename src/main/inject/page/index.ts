@@ -13,10 +13,12 @@ import { startSignals } from './signals'
 import { qsa, SITES } from './sites'
 import { threadPath } from '../../../shared/thread'
 import { TurnController } from './turn'
+import { ensureUaData } from './uaData'
+import { installEnvShim } from './envShim'
 
 /* ------------------------------------------------------------------ open_thread 前后地址日志（只记地址，不记内容） */
 
-const OPEN_KEY = 'lizhi-open-thread'
+const OPEN_KEY = 'x-nav-ot'
 
 /** 跳转前记下目标（整页跳转后脚本会重新注入，到新页面再报落地地址） */
 function rememberOpenThread(url: string): void {
@@ -56,10 +58,20 @@ function reportOpenThreadLanding(): void {
 declare const __LIZHI_INJECT_VERSION__: string
 
 function main(): void {
-  const w = window as unknown as Record<string, unknown>
-  if (w['__LIZHI_INJECTED__']) return
-  w['__LIZHI_INJECTED__'] = true
+  // 不在 window 上留任何标记：preload 每个文档只注入一次
   if (window.top !== window) return // 只在顶层页面工作
+  // 最先：window.chrome（app / csi / loadTimes）、视图摘下时的窗口尺寸、同源 iframe 子 realm 与真 Chrome 一致（FIXPLAN #38）
+  try {
+    installEnvShim()
+  } catch {
+    /* ignore */
+  }
+  // userAgentData 与 UA / 请求头一致（通常已由主进程原生设置，这里只做兜底）
+  try {
+    ensureUaData()
+  } catch {
+    /* ignore */
+  }
   const platform = platformOf(location.hostname)
   const version = typeof __LIZHI_INJECT_VERSION__ === 'string' ? __LIZHI_INJECT_VERSION__ : 'dev'
   if (!platform) {

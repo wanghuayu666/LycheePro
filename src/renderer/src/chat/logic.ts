@@ -50,11 +50,18 @@ function hhmm(t: number): string {
  *  - 状态：就绪 / 生成中 / 冷却中 · HH:MM 恢复 / 未登录 / 加载中 / 异常 / 已停用
  */
 export function accountChips(
-  a: Pick<AccountInfo, 'status' | 'enabled' | 'cooldownUntil' | 'statusText' | 'visible' | 'resident'> & Partial<Pick<AccountInfo, 'tier' | 'waking'>>,
+  a: Pick<AccountInfo, 'status' | 'enabled' | 'cooldownUntil' | 'statusText' | 'visible' | 'resident'> & Partial<Pick<AccountInfo, 'tier' | 'waking' | 'risk' | 'autoOff'>>,
   opts: { nativeOpen?: boolean; now?: number } = {}
 ): { mode?: Chip; status: Chip } {
   const now = opts.now ?? Date.now()
-  if (!a.enabled || a.status === 'disabled') return { status: { text: '已停用', tone: 'muted' } }
+  if (!a.enabled || a.status === 'disabled') {
+    // 风控停用（封号 / 禁言）：红字说明原因与到期，需用户手动启用
+    if (a.risk?.level === 'ban') return { status: { text: '风控停用', tone: 'error', title: a.statusText || a.risk.reason } }
+    return { status: { text: '已停用', tone: 'muted' } }
+  }
+  if (a.risk?.level === 'hold' && a.risk.holdUntil && a.risk.holdUntil > now) {
+    return { status: { text: `风控暂停 · ${hhmm(a.risk.holdUntil)}`, tone: 'error', title: a.statusText || a.risk.reason } }
+  }
   const sleeping = a.status === 'sleeping' || a.resident === false
   const mode: Chip | undefined = opts.nativeOpen || a.visible
     ? { text: '显示中', tone: 'neutral', title: '原网页正在对话区显示' }

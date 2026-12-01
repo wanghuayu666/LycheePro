@@ -10,6 +10,7 @@ import { GROUP_MODE_LABEL, groupAccounts, reorderMember, sanitizeGroups } from '
 import { LABEL_UNITS, clampLabel, customLabel, displayLabels, labelUnits } from '@shared/labels'
 import { PLATFORM_LABEL, type AccountGroup, type AccountInfo, type GroupMode, type Platform, type RouteTarget } from '@shared/types'
 import { lz } from '@/lib/bridge'
+import { errorText } from '@/lib/format'
 import { cn } from '@/lib/cn'
 import { useOverlayLock } from '@/lib/overlay'
 import { useAccounts, useChat, useSettings, useUi } from '@/store/stores'
@@ -20,8 +21,17 @@ import { SwitchPill } from '@/ui/Controls'
 import { ConfirmDialog } from '@/ui/Dialog'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger } from '@/ui/Menu'
 import { StatusDot } from '@/ui/Status'
+import { regionOf } from '@shared/riskProfile'
+import { DetectExitButton, NetFields } from '@/settings/NetFields'
+import { EMPTY_NET, netError, netPayload, netSummary, validateProxy, type NetValue } from '@/settings/netIdentityForm'
 
 const DRAG_TYPE = 'application/x-lizhi-account'
+
+/** 风控时间：M月D日 HH:mm */
+function fmtRiskTime(ms: number): string {
+  const d = new Date(ms)
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
 const MODE_OPTIONS: { value: GroupMode; desc: string }[] = [
   { value: 'round', desc: '每个会话固定用组里一个可用账号，新会话轮到下一个，适合分摊额度。' },
   { value: 'all', desc: '一条消息同时发给组里每个可用账号，各答一份，适合对比答案。' }
@@ -197,7 +207,14 @@ function AccountRow({ a, name, selected, onDropBefore }: { a: AccountInfo; name:
               </span>
             )}
           </span>
-          <span className="block truncate text-[12px] leading-4 text-ink-secondary">{copied ? `已复制${copied}` : a.identity || (needsLogin ? '还没登录' : accountWho(a))}</span>
+          {a.risk && !copied ? (
+            <span title={a.statusText || a.risk.reason} className="block truncate text-[12px] leading-4 text-status-error-ink">
+              {a.risk.reason}
+              {a.risk.until ? ` · 至 ${fmtRiskTime(a.risk.until)}` : a.risk.holdUntil ? ` · 暂停至 ${fmtRiskTime(a.risk.holdUntil)}` : ''}
+            </span>
+          ) : (
+            <span className="block truncate text-[12px] leading-4 text-ink-secondary">{copied ? `已复制${copied}` : a.identity || (needsLogin ? '还没登录' : accountWho(a))}</span>
+          )}
         </span>
       </button>
 
@@ -245,6 +262,23 @@ function AccountRow({ a, name, selected, onDropBefore }: { a: AccountInfo; name:
       </Menu>
 
       <span className="relative z-[1] flex shrink-0 items-center gap-1.5">
+        {a.enabled && a.autoOff && (
+          <button
+            type="button"
+            onClick={() => void lz()?.accounts.resumeAuto(a.id).catch(() => undefined)}
+            title={
+              a.autoOff === 'risk'
+                ? `已退出自动使用（轮询 / 广播 / Agent 派单 / 自动回传）：${a.risk?.reason ?? '出现过风控信号'}${a.risk?.evidence ? `（${a.risk.evidence}）` : ''}。\n请先在原网页确认账号正常，再点此恢复。手动指定它发送不受影响。`
+                : `${PLATFORM_LABEL[a.platform]} 是高风险平台，默认不参与自动使用（轮询 / 广播 / Agent 派单 / 自动回传），只在你手动指定时使用。\n点此允许它参与自动使用。`
+            }
+            className={cn(
+              'press rounded-md text-[12px] leading-5 font-medium whitespace-nowrap underline decoration-1 underline-offset-2 hover:decoration-2',
+              a.autoOff === 'risk' ? 'text-status-attention-ink' : 'text-ink-secondary'
+            )}
+          >
+            {a.autoOff === 'risk' ? '恢复自动使用' : '仅手动'}
+          </button>
+        )}
         {needsLogin && (
           <button
             type="button"
@@ -294,13 +328,39 @@ function AddAccountDialog({
   const [mode, setMode] = useState<GroupMode | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  // 网络（选填）：每次打开都留空——同一代理复用到多个账号会让平台把它们关联起来
+  const [net, setNet] = useState<NetValue>(EMPTY_NET)
+  const [netOpen, setNetOpen] = useState(false)
+  const [detecting, setDetecting] = useState(false)
+  const [netMsg, setNetMsg] = useState<string | null>(null)
   useOverlayLock(!!platform)
   if (!platform) return null
+  const cn_ = regionOf(platform) === 'cn'
+  const netBad = netError(net)
   const close = () => {
     setLabel('')
     setMode(null)
     setErr(null)
+    setNet(EMPTY_NET)
+    setNetOpen(false)
+    setNetMsg(null)
     onClose()
+  }
+  const detect = async () => {
+    const api = lz()
+    if (!api || detecting) return
+    setDetecting(true)
+    setNetMsg(null)
+    setErr(null)
+    try {
+      const g = await api.accounts.detectExitFor(net.proxy.trim() || null)
+      setNet((v) => ({ ...v, timezone: g.timezone, locale: g.locale }))
+      setNetMsg(`出口在 ${g.country}${g.city ? ` · ${g.city}` : ''}：已填入时区 ${g.timezone}、语言 ${g.locale}`)
+    } catch (e) {
+      setErr(errorText(e))
+    } finally {
+      setDetecting(false)
+    }
   }
   const add = async () => {
     const api = lz()
@@ -309,11 +369,19 @@ function AddAccountDialog({
       setErr('请先选择轮询回答或同时回答')
       return
     }
+    if (netBad) {
+      setNetOpen(true)
+      setErr(netBad)
+      return
+    }
     setBusy(true)
+    setErr(null)
     try {
       const v = clampLabel(label)
+      const n = netPayload(net)
+      // 账号创建成功才改组的回答方式（代理不通等失败时不留副作用）
+      const a = await api.accounts.add(platform, v || undefined, n.proxy || n.timezone || n.locale ? n : undefined)
       onPickMode(platform, mode)
-      const a = await api.accounts.add(platform, v || undefined)
       await useAccounts.getState().load()
       useUi.getState().closeSettings()
       useChat.getState().setRoute({ kind: 'account', accountId: a.id })
@@ -321,7 +389,7 @@ function AddAccountDialog({
       useUi.getState().showNative(a.id)
       close()
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e))
+      setErr(errorText(e))
     } finally {
       setBusy(false)
     }
@@ -336,13 +404,15 @@ function AddAccountDialog({
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key === 'Escape') close()
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing) void add()
+          // 焦点在按钮上时回车交给按钮本身（单选 / 展开网络），不提交
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && !(e.target instanceof HTMLButtonElement)) void add()
         }}
-        className="w-[min(380px,90vw)] rounded-2xl border-[0.5px] border-line-strong bg-main p-5 shadow-dialog animate-dialog-rise"
+        className="flex max-h-[calc(100vh-32px)] w-[min(380px,calc(100vw-32px))] flex-col rounded-2xl border-[0.5px] border-line-strong bg-main shadow-dialog animate-dialog-rise"
       >
-        <h2 className="flex items-center gap-2 text-[15px] font-semibold text-ink">
+        <h2 className="flex shrink-0 items-center gap-2 px-5 pt-5 text-[15px] font-semibold text-ink">
           <BrandLogo brand={platform} px={22} /> 添加 {PLATFORM_LABEL[platform]} 账号
         </h2>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-1">
         <label className="mt-4 flex items-baseline text-[12.5px] font-medium text-ink-secondary" htmlFor="lz-acc-label">
           <span className="flex-1">标签名（选填）</span>
           <span className="text-[12px] font-normal text-ink-secondary tabular-nums">{used}/8</span>
@@ -394,13 +464,44 @@ function AddAccountDialog({
           })}
         </div>
         <p className="mt-1.5 text-[12px] leading-4 text-ink-secondary">这是整个 {PLATFORM_LABEL[platform]} 组的设置，之后随时可以在组标题右键里更改。</p>
-        {err && <p className="mt-2 text-[12px] text-status-error-ink">{err}</p>}
-        <div className="mt-5 flex justify-end gap-2">
+
+        {/* 网络（选填）：默认收起成一行摘要 */}
+        <div className="mt-4 rounded-lg border border-line-strong">
+          <button
+            type="button"
+            aria-expanded={netOpen}
+            aria-controls="lz-acc-net"
+            onClick={() => setNetOpen((v) => !v)}
+            className="press flex w-full min-w-0 items-center gap-1.5 rounded-lg px-3 py-2 text-left hover:bg-hover"
+          >
+            <ChevronRight aria-hidden className={cn('size-3.5 shrink-0 text-ink-secondary transition-transform duration-150', netOpen && 'rotate-90')} />
+            <span className="shrink-0 text-[12.5px] font-medium text-ink-secondary">网络（选填）</span>
+            <span title={netSummary(net)} className={cn('ml-auto min-w-0 truncate pl-2 text-[12px]', netBad ? 'text-status-error-ink' : 'text-ink-secondary')}>
+              {netSummary(net)}
+            </span>
+          </button>
+          {cn_ && !netOpen && <p className="-mt-1 px-3 pb-2 pl-8 text-[12px] leading-4 text-ink-secondary">国内平台一般直连即可</p>}
+          {netOpen && (
+            <div id="lz-acc-net" className="flex flex-col gap-2 border-t border-line px-3 pt-2.5 pb-3">
+              {cn_ && <p className="text-[12px] leading-4 text-ink-secondary">国内平台一般直连即可，留空就好。</p>}
+              <NetFields value={net} onChange={(v) => { setNet(v); setNetMsg(null) }} layout="stack" disabled={busy} />
+              <div className="flex flex-wrap items-center gap-2">
+                <DetectExitButton busy={detecting} disabled={busy || Boolean(validateProxy(net.proxy))} onClick={() => void detect()} />
+                <span className="min-w-0 flex-1 text-[12px] leading-4 text-ink-secondary">留空 = 直连、时区和语言跟随系统。每个账号建议用不同出口。</span>
+              </div>
+              {netMsg && <p className="text-[12px] leading-4 text-status-online-ink">{netMsg}</p>}
+            </div>
+          )}
+        </div>
+        </div>
+        {err && <p className="shrink-0 px-5 pt-2 text-[12px] text-status-error-ink">{err}</p>}
+        <div className="flex shrink-0 justify-end gap-2 px-5 pt-4 pb-5">
           <Button size="sm" variant="secondary" onClick={close}>
             取消
           </Button>
-          <Button size="sm" variant="primary" disabled={busy || !mode} title={mode ? undefined : '请先选择回答方式'} onClick={() => void add()}>
-            {busy ? <Loader2 className="size-4 animate-spin" /> : null}添加并登录
+          <Button size="sm" variant="primary" disabled={busy || detecting || !mode} title={mode ? undefined : '请先选择回答方式'} onClick={() => void add()}>
+            {busy ? <Loader2 className="size-4 animate-spin" /> : null}
+            {busy && net.proxy.trim() ? '检测代理…' : '添加并登录'}
           </Button>
         </div>
       </div>
@@ -495,7 +596,7 @@ function GroupBlock({
         ) : (
           <span className="ml-auto flex shrink-0 items-center gap-1 pl-2">
             {group.collapsed && (
-              <span role="img" aria-label={`${ready} 个账号可用`} className="flex gap-[3px] group-hover/ghead:hidden group-focus-within/ghead:hidden">
+              <span role="img" aria-label={`${ready} 个账号可用`} className="flex gap-[3px]">
                 {members.map((m) => (
                   <StatusDot key={m.id} status={accountConn(m)} className="size-[7px]" />
                 ))}
@@ -506,7 +607,7 @@ function GroupBlock({
               title={`添加 ${group.name} 账号`}
               aria-label={`添加 ${group.name} 账号`}
               onClick={() => onAdd(platform)}
-              className="press-icon grid size-7 shrink-0 place-items-center rounded-full text-ink-secondary opacity-0 group-hover/ghead:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100"
+              className="press-icon grid size-7 shrink-0 place-items-center rounded-full text-ink-secondary hover:bg-active hover:text-ink"
             >
               <Plus className="size-3.5" />
             </button>

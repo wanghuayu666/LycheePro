@@ -81,10 +81,17 @@ function rawTextOf(blocks: LzBlock[]): string {
 /* ------------------------------------------------------------------ 跨轮 artifact 登记（sessionStorage 持久化，刷新后仍在） */
 
 function makeRegistry(platform: Platform): ArtifactRegistry {
-  const key = `lizhi-artifacts-${platform}`
+  // 键名不带应用名（页面能枚举 sessionStorage）；旧键迁移后删除
+  const key = `x-art-${platform}`
+  const oldKey = `lizhi-artifacts-${platform}`
   let map: Record<string, ArtifactEntry> = {}
   let order: string[] = []
   try {
+    const legacy = sessionStorage.getItem(oldKey)
+    if (legacy !== null) {
+      if (sessionStorage.getItem(key) === null) sessionStorage.setItem(key, legacy)
+      sessionStorage.removeItem(oldKey)
+    }
     const raw = sessionStorage.getItem(key)
     if (raw) {
       const j = JSON.parse(raw) as { map: Record<string, ArtifactEntry>; order: string[] }

@@ -171,7 +171,9 @@ describe('TaskService', () => {
     expect(fb.text).toContain('第 1/30 轮')
     expect(fb.text).toContain('完成：A')
     expect(fb.text).toContain('/w/a.txt')
-    expect(fb.text).toContain('```diff')
+    // 自动回传只发摘要（FIXPLAN #37）：不带 diff、≤1500 字
+    expect(fb.text).not.toContain('```diff')
+    expect(fb.text.length).toBeLessThanOrEqual(1500)
     // 回复里的新任务单以第 1 轮入队
     await until(() => env.svc.list('c1').length === 3)
     const c = env.svc.list('c1')[2]

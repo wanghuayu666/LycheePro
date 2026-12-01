@@ -1,7 +1,7 @@
 /**
  * 荔枝Pro · 主进程入口：装配 设置 / 账号 / 资源 / 对话 / 执行 Agent / 任务 / 开发端口。
  */
-import { app, BrowserWindow, dialog, shell } from 'electron'
+import { app, BrowserWindow, dialog, screen, shell } from 'electron'
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -13,10 +13,15 @@ import { AssetStore, registerAssetScheme } from './capture/assets'
 import { ChatService } from './chat/chatService'
 import { DevServer } from './dev/devServer'
 import { handle } from './ipc'
-import { flushAll } from './store/jsonStore'
+import { flushAll, readJson, writeJson } from './store/jsonStore'
 import { Settings } from './store/settings'
 import { buildAgentNotice, buildCollabPreamble } from './tasks/preamble'
 import { TaskService } from './tasks/taskService'
+import { installLogTee } from './risk/logFile'
+import { SendLedger } from './risk/ledger'
+import { loadRiskConfig } from './risk/riskConfig'
+import { dataDir } from './store/jsonStore'
+import { MIN_WINDOW_SIZE, initialWindowBounds, parseSavedSize, shouldSaveSize, type Size } from './windowBounds'
 
 // 应用身份：必须在 ready 之前设好。userData / sessionData 独立到「荔枝Pro」，单实例锁也随之独立 → 可与旧版荔枝同时运行
 app.setName(APP_NAME)
@@ -31,12 +36,17 @@ if (!gotLock) app.quit()
 let mainWindow: BrowserWindow | null = null
 let disposers: (() => void)[] = []
 
+/** 用户调整过的窗口大小（只存大小，不存位置） */
+const windowStateFile = (): string => join(dataDir(), 'window-state.json')
+
 function createWindow(): BrowserWindow {
+  // 默认 1412×1008；用户调过大小则用用户的；超出主显示器工作区时按比例缩小；每次在主显示器居中
+  let savedSize: Size | null = parseSavedSize(readJson<unknown>(windowStateFile(), null))
+  const bounds = initialWindowBounds(savedSize, screen.getPrimaryDisplay().workArea)
   const win = new BrowserWindow({
-    width: 1440,
-    height: 920,
-    minWidth: 1080,
-    minHeight: 680,
+    ...bounds,
+    minWidth: MIN_WINDOW_SIZE.width,
+    minHeight: MIN_WINDOW_SIZE.height,
     title: APP_NAME,
     show: false,
     titleBarStyle: 'hiddenInset',
@@ -50,6 +60,15 @@ function createWindow(): BrowserWindow {
     }
   })
   win.once('ready-to-show', () => win.show())
+  // 'resized'：用户手动调整窗口大小结束时触发一次；最大化 / 全屏 / 最小化不存
+  win.on('resized', () => {
+    if (win.isDestroyed()) return
+    const [width, height] = win.getSize()
+    const next = { width, height }
+    if (!shouldSaveSize(next, savedSize, { maximized: win.isMaximized(), fullScreen: win.isFullScreen(), minimized: win.isMinimized() })) return
+    savedSize = next
+    writeJson(windowStateFile(), next)
+  })
   // 外链一律交给系统浏览器
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/i.test(url)) void shell.openExternal(url)
@@ -67,6 +86,9 @@ function createWindow(): BrowserWindow {
 }
 
 app.whenReady().then(() => {
+  // 日志加时间戳并按天保存到 userData/lizhi/logs（保留 30 天），stdout 照旧（FIXPLAN #37 P2-11）
+  installLogTee(dataDir('logs'))
+  loadRiskConfig(dataDir())
   // 开发运行时 Dock 图标用新 Logo（打包版由 electron-builder 的 build/icon.png 生成）
   if (process.platform === 'darwin' && !app.isPackaged) {
     try {
@@ -96,7 +118,8 @@ app.whenReady().then(() => {
     return buildCollabPreamble(agents, undefined, target)
   }
   const agentNotice = (target: AgentTarget): string => buildAgentNotice(agents, target)
-  const chat = new ChatService({ accounts, assets, settings: () => settings.get(), preamble, agentNotice, agentNames: () => agents.list().filter((a) => a.enabled).map((a) => a.name) })
+  const ledger = new SendLedger(dataDir('ledger'))
+  const chat = new ChatService({ accounts, assets, settings: () => settings.get(), preamble, agentNotice, agentNames: () => agents.list().filter((a) => a.enabled).map((a) => a.name), ledger })
   chat.registerIpc()
 
   const tasks = new TaskService({ agents, chat, settings: () => settings.get() })

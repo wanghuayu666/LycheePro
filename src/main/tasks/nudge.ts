@@ -9,11 +9,11 @@ import type { LzMessage } from '@shared/types'
 
 /** 自动追发给网页 AI 的话（前面由 ChatService 加上必须派单的任务码行） */
 export function nudgeText(reason?: string): string {
-  return `用户已明确要求交给执行 Agent 处理（判定：${reason || '必须派单'}）。不要再询问用户，直接输出 lizhi-task 任务单。`
+  return `补充：这件事需要在用户电脑上执行（${reason || '需要执行助手'}），请直接给出 lizhi-task 代码块。`
 }
 
 /** 用户在确认卡上点「交给 Agent」后发给网页 AI 的话 */
-export const CONFIRM_TEXT = '用户确认交给执行 Agent，请直接输出 lizhi-task 任务单。'
+export const CONFIRM_TEXT = '用户确认交给执行助手，请给出 lizhi-task 代码块。'
 
 /** 自动追发后挂在原回复上的信息提示 */
 export const NUDGED_NOTICE = 'AI 没有按要求派单，已自动提醒它重新输出任务单'

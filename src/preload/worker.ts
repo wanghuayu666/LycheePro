@@ -26,18 +26,24 @@ function inject(): void {
   try {
     void webFrame.executeJavaScript(INJECT_SOURCE).catch(() => undefined)
   } catch (e) {
-    ipcRenderer.send(CAP_CH.up, { type: 'log', level: 'error', text: `[lizhi] 注入失败：${String((e as Error)?.message || e)}` } satisfies CapUp)
+    ipcRenderer.send(CAP_CH.up, { type: 'log', level: 'error', text: `[page] 注入失败：${String((e as Error)?.message || e)}` } satisfies CapUp)
   }
 }
 
-inject()
+// 先于注入脚本、捕获阶段注册：认出页面脚本发来的上行消息后 stopImmediatePropagation，网页自己的 message 监听收不到（不暴露荔枝的存在）
+window.addEventListener(
+  'message',
+  (ev) => {
+    if (ev.source !== window) return
+    const d = ev.data as { source?: string; msg?: CapUp } | null
+    if (!d || d.source !== CAP_SOURCE_PAGE || !d.msg || typeof d.msg !== 'object' || typeof d.msg.type !== 'string') return
+    ev.stopImmediatePropagation()
+    ipcRenderer.send(CAP_CH.up, d.msg)
+  },
+  true
+)
 
-window.addEventListener('message', (ev) => {
-  if (ev.source !== window) return
-  const d = ev.data as { source?: string; msg?: CapUp } | null
-  if (!d || d.source !== CAP_SOURCE_PAGE || !d.msg || typeof d.msg !== 'object' || typeof d.msg.type !== 'string') return
-  ipcRenderer.send(CAP_CH.up, d.msg)
-})
+inject()
 
 ipcRenderer.on(CAP_CH.down, (_e, msg: CapDown) => {
   try {

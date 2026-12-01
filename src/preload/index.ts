@@ -16,7 +16,7 @@ function group<T extends object>(name: string, methods: readonly (keyof T & stri
 }
 
 const api: LizhiApi = {
-  accounts: group<LizhiApi['accounts']>('accounts', ['list', 'add', 'remove', 'setEnabled', 'rename', 'reload', 'show', 'setProxy', 'nav', 'prewarm']),
+  accounts: group<LizhiApi['accounts']>('accounts', ['list', 'add', 'remove', 'setEnabled', 'rename', 'reload', 'show', 'setProxy', 'detectExit', 'detectExitFor', 'nav', 'prewarm', 'resumeAuto', 'ackRisk']),
   agents: group<LizhiApi['agents']>('agents', ['list', 'status', 'save', 'remove', 'test', 'detectLocalHermes', 'detectDsh']),
   chat: group<LizhiApi['chat']>('chat', [
     'conversations',

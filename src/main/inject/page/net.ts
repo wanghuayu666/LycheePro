@@ -8,8 +8,13 @@ import { classifyRequest } from '../../../engine/core/decode'
 import { isGrokResume } from '../parsers/grok'
 import { GeminiChannelFramer, geminiChannelPayloads, geminiChannelUpdate, isGeminiChannel } from '../parsers/gemini'
 import { up } from './bridge'
+import { classifyRiskBody, classifyRiskText, endpointKey, type RiskHit } from './risk'
 import { rememberChatGptHeaders, rememberClaudeOrg } from './platformApi'
+import { stealth } from './stealth'
 import type { TurnController } from './turn'
+
+/** document-start 时保存（页面之后改 Reflect 不影响我们） */
+const apply = Reflect.apply
 
 function urlOf(input: RequestInfo | URL): string {
   if (typeof input === 'string') return input
@@ -25,12 +30,116 @@ function absolute(u: string): string {
   }
 }
 
-function statusSignals(status: number, headers: Headers | null): void {
+/**
+ * 生成请求的状态码信号。403 / 429 且响应里带风控字样（人机验证、环境异常、访问频繁…）→ 风控（主进程冷却该账号）；
+ * 其余 429 照旧按额度处理。bodyText 只取响应副本的前 4KB。
+ */
+function statusSignals(status: number, headers: Headers | null, bodyText?: string, url?: string): void {
   if (status === 401) up({ type: 'needs_login' })
-  else if (status === 403 && headers?.get('cf-mitigated')) up({ type: 'captcha' })
-  else if (status === 429) {
+  else if (status === 403 && headers?.get('cf-mitigated')) up({ type: 'risk', kind: 'captcha', reason: `人机验证（HTTP 403）`, ...(url ? { endpoint: endpointKey(url) } : {}), source: 'net' })
+  else if ((status === 403 || status === 429) && bodyText && classifyRiskText(bodyText)) {
+    reportRisk(classifyRiskText(bodyText)!, status, url)
+  } else if (status === 429) {
     const ra = Number(headers?.get('retry-after') || 0)
     up({ type: 'quota', ...(ra > 0 ? { until: Date.now() + ra * 1000 } : {}), text: '请求过于频繁（429）' })
+  }
+}
+
+/* ---------------------------------------------------------------- 结构化风控（FIXPLAN #37 P0-1，所有平台通用） */
+
+/** 同一接口的同一类风控信号 60 秒内只上报一次（不同接口各报各的：主进程靠它做「独立信号」二次确认，FIXPLAN #38） */
+const riskSentAt = new Map<string, number>()
+
+function reportRisk(h: RiskHit, status: number, url?: string): void {
+  const endpoint = url ? endpointKey(url) : ''
+  const key = `${h.kind}:${h.until ?? ''}:${endpoint}`
+  const now = Date.now()
+  if (now - (riskSentAt.get(key) ?? 0) < 60_000) return
+  riskSentAt.set(key, now)
+  up({
+    type: 'risk',
+    kind: h.kind,
+    reason: status >= 400 ? `${h.reason}（HTTP ${status}）` : h.reason,
+    ...(h.until ? { until: h.until } : {}),
+    ...(h.evidence ? { evidence: h.evidence } : {}),
+    ...(endpoint ? { endpoint } : {}),
+    ...(h.definitive ? { definitive: true } : {}),
+    source: 'net'
+  })
+}
+
+/** 只看本站（同一注册域，粗略取主机名最后两段）的接口，不看第三方统计 / CDN */
+function sameSite(u: string): boolean {
+  try {
+    const a = new URL(u).hostname.split('.').slice(-2).join('.')
+    const b = location.hostname.split('.').slice(-2).join('.')
+    return !!a && a === b
+  } catch {
+    return false
+  }
+}
+
+const SCAN_MAX = 256 * 1024
+
+function scannable(url: string, ctype: string | null, clen: string | null): boolean {
+  if (!/json/i.test(ctype || '')) return false
+  const n = Number(clen || 0)
+  if (n > SCAN_MAX) return false
+  return sameSite(url)
+}
+
+/** 被动读取本站 JSON 响应的副本找风控字段（任意状态码，含 200）；不改原响应，失败静默 */
+function passiveScan(platform: Platform, url: string, resp: Response): void {
+  try {
+    if (!resp || !scannable(url, resp.headers.get('content-type'), resp.headers.get('content-length'))) return
+    const status = resp.status
+    void resp
+      .clone()
+      .text()
+      .then((t) => {
+        if (t.length > SCAN_MAX) return
+        const h = classifyRiskBody(t, { platform, status, url })
+        if (h) reportRisk(h, status, url)
+      })
+      .catch(() => undefined)
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 生成流的开头（前 16KB）：错误往往以一行 JSON 出现在流里（如禁言码 + mute_until） */
+class StreamHeadScan {
+  private buf = ''
+  private done = false
+  constructor(
+    private readonly platform: Platform,
+    private readonly status: number,
+    private readonly url: string
+  ) {}
+  push(chunk: string): void {
+    if (this.done) return
+    this.buf += chunk
+    if (this.buf.length >= 16384) this.end()
+  }
+  end(): void {
+    if (this.done) return
+    this.done = true
+    try {
+      const h = classifyRiskBody(this.buf.slice(0, 16384), { platform: this.platform, status: this.status, url: this.url })
+      if (h) reportRisk(h, this.status, this.url)
+    } catch {
+      /* ignore */
+    }
+    this.buf = ''
+  }
+}
+
+async function errorBody(resp: Response): Promise<string | undefined> {
+  if (resp.status !== 403 && resp.status !== 429) return undefined
+  try {
+    return (await resp.clone().text()).slice(0, 4096)
+  } catch {
+    return undefined
   }
 }
 
@@ -42,14 +151,18 @@ function requestKind(platform: Platform, method: string, url: string): 'new' | '
   return null
 }
 
+let installed = false
+
 export function installNetHooks(platform: Platform, turns: TurnController): void {
-  const w = window as unknown as Record<string, unknown>
-  if (w['__LIZHI_NET__']) return
-  w['__LIZHI_NET__'] = true
+  // 只在闭包里记「已安装」，不在 window 上留标记
+  if (installed) return
+  installed = true
+  const st = stealth()
 
   /* ---------------------------------------------------------------- fetch */
-  const origFetch = window.fetch
-  const hooked = async function (this: unknown, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const hooked = async (origFetch: (...a: unknown[]) => unknown, self: unknown, args: unknown[]): Promise<Response> => {
+    const input = args[0] as RequestInfo | URL
+    const init = args[1] as RequestInit | undefined
     let url = ''
     let method = 'GET'
     try {
@@ -61,7 +174,12 @@ export function installNetHooks(platform: Platform, turns: TurnController): void
       /* ignore */
     }
     const kind = url ? requestKind(platform, method, url) : null
-    if (!kind) return origFetch.call(window, input, init)
+    if (!kind) {
+      const p = apply(origFetch, self, args) as Promise<Response>
+      // 原样返回同一个 Promise；旁路读取副本找风控字段
+      if (url) void p.then((r) => passiveScan(platform, url, r)).catch(() => undefined)
+      return p
+    }
     let body: string | undefined
     try {
       if (typeof init?.body === 'string') body = init.body
@@ -72,17 +190,21 @@ export function installNetHooks(platform: Platform, turns: TurnController): void
     const handle = turns.onRequest(kind, url, body)
     let resp: Response
     try {
-      resp = await origFetch.call(window, input, init)
+      resp = await (apply(origFetch, self, args) as Promise<Response>)
     } catch (e) {
       handle.end(0)
       throw e
     }
-    statusSignals(resp.status, resp.headers)
+    statusSignals(resp.status, resp.headers, await errorBody(resp), url)
+    const head = new StreamHeadScan(platform, resp.status, url)
     try {
       const clone = resp.clone()
       const reader = clone.body?.getReader()
       if (!reader) {
-        handle.feed(await clone.text())
+        const all = await clone.text()
+        head.push(all)
+        head.end()
+        handle.feed(all)
         handle.end(resp.status)
         return resp
       }
@@ -92,13 +214,21 @@ export function installNetHooks(platform: Platform, turns: TurnController): void
           for (;;) {
             const { done, value } = await reader.read()
             if (done) break
-            if (value) handle.feed(dec.decode(value, { stream: true }))
+            if (value) {
+              const piece = dec.decode(value, { stream: true })
+              head.push(piece)
+              handle.feed(piece)
+            }
           }
           const tail = dec.decode()
-          if (tail) handle.feed(tail)
+          if (tail) {
+            head.push(tail)
+            handle.feed(tail)
+          }
         } catch {
           /* 页面中止（停止生成） */
         }
+        head.end()
         handle.end(resp.status)
       })()
     } catch {
@@ -106,29 +236,31 @@ export function installNetHooks(platform: Platform, turns: TurnController): void
     }
     return resp
   }
-  // 保留函数外观（部分站点检查 fetch.toString）
-  try {
-    Object.defineProperty(hooked, 'name', { value: 'fetch' })
-    Object.defineProperty(hooked, 'toString', { value: () => 'function fetch() { [native code] }' })
-  } catch {
-    /* ignore */
-  }
-  window.fetch = hooked as typeof fetch
+  // Proxy 包原生 fetch：toString / name / length / 描述符与原生一致（stealth.ts）
+  st.hookMethod(window, 'fetch', (orig, self, args) => hooked(orig, self, args))
 
   /* ---------------------------------------------------------------- XHR（Gemini 走 XHR 流式） */
-  const XO = XMLHttpRequest.prototype.open
-  const XS = XMLHttpRequest.prototype.send
   const META = new WeakMap<XMLHttpRequest, { method: string; url: string }>()
-  XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]) {
-    META.set(this, { method: String(method || 'GET').toUpperCase(), url: absolute(String(url || '')) })
-    return (XO as (...a: unknown[]) => void).call(this, method, url, ...rest)
-  } as typeof XMLHttpRequest.prototype.open
+  st.hookMethod(XMLHttpRequest.prototype, 'open', (orig, self, args) => {
+    try {
+      if (self instanceof XMLHttpRequest) META.set(self, { method: String(args[0] || 'GET').toUpperCase(), url: absolute(String(args[1] || '')) })
+    } catch {
+      /* ignore */
+    }
+    return apply(orig, self, args)
+  })
   // Gemini 2026-11 新通道：回传长连接跨多轮，按回复 id 切成一轮一轮交给回合控制器
   let gemHandle: ReturnType<TurnController['onRequest']> | null = null
   let gemRid = ''
   let gemTimer: ReturnType<typeof setTimeout> | null = null
   const doneRids = new Set<string>()
-  XMLHttpRequest.prototype.send = function (this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyInit | null) {
+  const XS = XMLHttpRequest.prototype.send
+  st.hookMethod(XMLHttpRequest.prototype, 'send', (orig, self, args) => {
+    if (!(self instanceof XMLHttpRequest)) return apply(orig, self, args)
+    sendHook.call(self, args[0] as Document | XMLHttpRequestBodyInit | null | undefined)
+    return undefined
+  })
+  function sendHook(this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyInit | null): void {
     const meta = META.get(this)
     if (platform === 'gemini' && meta && isGeminiChannel(meta.method, meta.url)) {
       const framer = new GeminiChannelFramer()
@@ -177,7 +309,7 @@ export function installNetHooks(platform: Platform, turns: TurnController): void
       this.addEventListener('readystatechange', () => {
         if (this.readyState >= 3) pump()
       })
-      return XS.call(this, body)
+      return apply(XS, this, [body]) as void
     }
     const kind = meta ? requestKind(platform, meta.method, meta.url) : null
     if (meta && kind) {
@@ -201,32 +333,57 @@ export function installNetHooks(platform: Platform, turns: TurnController): void
       })
       this.addEventListener('loadend', () => {
         pump()
-        statusSignals(this.status, null)
+        let txt: string | undefined
+        try {
+          if ((this.status === 403 || this.status === 429) && (!this.responseType || this.responseType === 'text')) txt = (this.responseText || '').slice(0, 4096)
+        } catch {
+          /* ignore */
+        }
+        statusSignals(this.status, null, txt, meta.url)
+        try {
+          if (!this.responseType || this.responseType === 'text') {
+            const h = classifyRiskBody((this.responseText || '').slice(0, 16384), { platform, status: this.status, url: meta.url })
+            if (h) reportRisk(h, this.status, meta.url)
+          }
+        } catch {
+          /* ignore */
+        }
         handle.end(this.status)
       })
     }
-    return XS.call(this, body)
+    else if (meta) {
+      // 其它本站 JSON 接口（账号状态、用户信息…）：结束后被动看一眼风控字段
+      const u = meta.url
+      this.addEventListener('loadend', () => {
+        try {
+          if (this.responseType && this.responseType !== 'text' && this.responseType !== 'json') return
+          if (!scannable(u, this.getResponseHeader('content-type'), this.getResponseHeader('content-length'))) return
+          const raw: unknown = this.responseType === 'json' ? this.response : this.responseText
+          const t = typeof raw === 'string' ? raw : JSON.stringify(raw ?? null)
+          if (t.length > SCAN_MAX) return
+          const h = classifyRiskBody(t, { platform, status: this.status, url: u })
+          if (h) reportRisk(h, this.status, u)
+        } catch {
+          /* ignore */
+        }
+      })
+    }
+    return apply(XS, this, [body]) as void
   }
 
   /* ---------------------------------------------------------------- EventSource（个别平台的 GET 流） */
-  const OrigES = window.EventSource
-  if (OrigES) {
-    const Wrapped = function (this: EventSource, url: string | URL, cfg?: EventSourceInit) {
-      const es = new OrigES(url, cfg)
-      const u = absolute(String(url))
+  if (typeof window.EventSource === 'function') {
+    st.hookCtor(window, 'EventSource', (inst, args) => {
+      const es = inst as EventSource
+      const u = absolute(String(args[0]))
       const kind = classifyRequest(platform, 'POST', u)
-      if (kind) {
-        const handle = turns.onRequest(kind, u, undefined)
-        es.addEventListener('message', (e) => handle.feed(`data: ${(e as MessageEvent).data}\n\n`))
-        es.addEventListener('error', () => {
-          if (es.readyState === OrigES.CLOSED) handle.end(200)
-        })
-      }
-      return es
-    } as unknown as typeof EventSource
-    Wrapped.prototype = OrigES.prototype
-    Object.assign(Wrapped, { CONNECTING: 0, OPEN: 1, CLOSED: 2 })
-    window.EventSource = Wrapped
+      if (!kind) return
+      const handle = turns.onRequest(kind, u, undefined)
+      es.addEventListener('message', (e) => handle.feed(`data: ${(e as MessageEvent).data}\n\n`))
+      es.addEventListener('error', () => {
+        if (es.readyState === 2) handle.end(200)
+      })
+    })
   }
 
   /* ---------------------------------------------------------------- WebSocket（Grok 2026-11 起生成走 wss://grok.com/ws/mgw/） */
@@ -295,30 +452,21 @@ export function installNetHooks(platform: Platform, turns: TurnController): void
       if (/\/ws\/mgw\//.test(u)) ws.addEventListener('message', (e) => onMsg(u, (e as MessageEvent).data))
     }
     // 注入前就建好的连接：第一次发送（心跳 / 发消息）时补挂监听
-    const origSend = OrigWS.prototype.send
-    OrigWS.prototype.send = function (this: WebSocket, data: Parameters<WebSocket['send']>[0]) {
+    st.hookMethod(OrigWS.prototype, 'send', (orig, self, args) => {
       try {
-        attach(this)
+        if (self instanceof OrigWS) attach(self)
       } catch {
         /* ignore */
       }
-      return origSend.call(this, data)
-    }
-    const Wrapped = function (this: WebSocket, url: string | URL, protocols?: string | string[]) {
-      const ws = protocols === undefined ? new OrigWS(url) : new OrigWS(url, protocols)
-      attach(ws)
-      return ws
-    } as unknown as typeof WebSocket
-    Wrapped.prototype = OrigWS.prototype
-    Object.assign(Wrapped, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 })
-    window.WebSocket = Wrapped
+      return apply(orig, self, args)
+    })
+    st.hookCtor(window, 'WebSocket', (inst) => attach(inst as WebSocket))
   }
 
   /* ---------------------------------------------------------------- WebSocket（ChatGPT 流移交） */
   if (platform === 'chatgpt') {
-    const OrigWS = window.WebSocket
-    const Wrapped = function (this: WebSocket, url: string | URL, protocols?: string | string[]) {
-      const ws = protocols === undefined ? new OrigWS(url) : new OrigWS(url, protocols)
+    st.hookCtor(window, 'WebSocket', (inst) => {
+      const ws = inst as WebSocket
       ws.addEventListener('message', (e) => {
         const d = (e as MessageEvent).data
         if (typeof d !== 'string' || d.length < 10) return
@@ -329,10 +477,6 @@ export function installNetHooks(platform: Platform, turns: TurnController): void
           /* 非 JSON */
         }
       })
-      return ws
-    } as unknown as typeof WebSocket
-    Wrapped.prototype = OrigWS.prototype
-    Object.assign(Wrapped, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 })
-    window.WebSocket = Wrapped
+    })
   }
 }

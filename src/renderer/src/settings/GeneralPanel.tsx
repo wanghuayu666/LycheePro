@@ -59,8 +59,8 @@ export function GeneralPanel() {
         </Field>
         <SwitchRow
           label="定期检查休眠账号的登录状态"
-          hint="每 30 分钟轮流短暂唤醒 1 个休眠账号，检查登录态后立即回到休眠"
-          checked={s.coldCheck !== false}
+          hint="每 30 分钟轮流短暂唤醒 1 个休眠账号，检查登录态后立即回到休眠。每次都是一次无人值守的整页加载，为防风控默认关闭；高风险平台与有风控记录的账号不参与"
+          checked={s.coldCheck === true}
           onChange={(v) => void set({ coldCheck: v })}
         />
       </Card>
@@ -83,6 +83,12 @@ export function GeneralPanel() {
             )}
           </div>
         </Field>
+        <SwitchRow
+          label="允许开发端口操作网页 AI 账号"
+          hint="默认关闭（防风控）。打开后开发端口的 /send、/eval、原网页截图可作用于账号页，但仍受全部风控规则约束：有风控记录或退出自动使用的账号拒绝、国内平台敏感内容拦截、长度上限与发送节奏都不能绕过。测试完请关掉"
+          checked={s.devAccountAccess === true}
+          onChange={(v) => void set({ devAccountAccess: v })}
+        />
       </Card>
     </div>
   )

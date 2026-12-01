@@ -3,6 +3,7 @@
  *
  * 状态机：
  *  enabled=false → disabled
+ *  分区被另一程序占用（blocked）→ error
  *  冷（没有网页）→ sleeping（灰色静态「休眠」；排队唤醒时文案「唤醒中…」）；
  *    冷账号仍沿用最后已知的额度冷却（未到期 → cooldown）与登录结论（已确认未登录 → needs_login），免得轮询选中注定失败的账号
  *  唤醒中（冷账号首次加载）→ loading，文案「唤醒中…」
@@ -13,11 +14,26 @@
  *  capture 报 error → error；cooldown 未到期 → cooldown，到期 → ready
  *  其余 → ready
  */
-import type { AccountInfo, AccountStatus, Platform } from '@shared/types'
+import type { AccountInfo, AccountRisk, AccountStatus, Platform } from '@shared/types'
+import { isRiskKind } from '../../shared/riskProfile'
+import { fmtUntil } from '../../shared/riskSignals'
 import type { LoginState } from './loginDetect'
 
 /** 持久化到 accounts.json 的字段（运行时字段 status/visible 不落盘） */
-export type StoredAccount = Pick<AccountInfo, 'id' | 'platform' | 'label' | 'identity' | 'enabled' | 'proxy' | 'createdAt'>
+export type StoredAccount = Pick<AccountInfo, 'id' | 'platform' | 'label' | 'identity' | 'enabled' | 'proxy' | 'createdAt'> & {
+  /** 代理出口的时区（IANA，如 America/Los_Angeles）；只在配了代理时生效，未设置保持系统值 */
+  timezone?: string
+  /** 代理出口的语言（如 en-US）；只在配了代理时生效，未设置保持系统值 */
+  locale?: string
+  /** 风控锁（FIXPLAN #37）；ban 锁到期也不自动解除 */
+  riskLock?: AccountRisk
+  /** 已退出自动使用，直到用户手动恢复 */
+  autoPaused?: boolean
+  /** 账号手动标记的地区（只能收紧：国内平台不能标成 global，见 shared/riskProfile regionOf） */
+  region?: 'cn' | 'global'
+  /** 用户对高风险平台账号点过「恢复自动使用」：放开默认的「不参与自动使用」 */
+  autoAllowed?: boolean
+}
 
 export interface AccountsFile {
   version: 1
@@ -41,6 +57,10 @@ export interface StatusInput {
   waking?: boolean
   /** 最后一次登录检测的结论（视图销毁后保留，供冷账号使用） */
   lastLogin?: LoginState | null
+  /** 不能加载网页的原因（如另一程序正在使用此账号的分区）→ error */
+  blocked?: string
+  /** 风控锁 */
+  risk?: AccountRisk
 }
 
 export interface StatusResult {
@@ -55,8 +75,21 @@ export function isPlatform(v: unknown): v is Platform {
   return typeof v === 'string' && (PLATFORMS as readonly string[]).includes(v)
 }
 
+/** 风控锁的说明文字（侧栏 / 提示用） */
+export function riskText(r: AccountRisk): string {
+  if (r.level === 'ban') return `风控停用：${r.reason}${r.until ? `（平台标注到期 ${fmtUntil(r.until)}，到期也不会自动恢复）` : ''}，需你手动启用`
+  return `风控暂停：${r.reason}${r.holdUntil ? `（至 ${fmtUntil(r.holdUntil)}）` : ''}，请先到原网页处理，处理后点「恢复自动使用」`
+}
+
+/** hold 锁是否仍在暂停期 */
+export function holdActive(r: AccountRisk | undefined, now: number): boolean {
+  return !!r && r.level === 'hold' && !!r.holdUntil && r.holdUntil > now
+}
+
 export function computeStatus(i: StatusInput): StatusResult {
-  if (!i.enabled) return { status: 'disabled', statusText: '已停用' }
+  if (!i.enabled) return { status: 'disabled', statusText: i.risk?.level === 'ban' ? riskText(i.risk) : '已停用' }
+  if (holdActive(i.risk, i.now)) return { status: 'cooldown', statusText: riskText(i.risk!), cooldownUntil: i.risk!.holdUntil }
+  if (i.blocked) return { status: 'error', statusText: i.blocked }
   if (!i.resident) {
     if (i.waking) return { status: 'sleeping', statusText: '唤醒中…（排队打开网页）' }
     const run = i.run
@@ -115,6 +148,30 @@ export function normalizeAccount(raw: unknown, defaultLabel: (p: Platform) => st
   if (identity) out.identity = identity
   const proxy = cleanStr(r.proxy, 500)
   if (proxy) out.proxy = proxy
+  const tz = cleanStr(r.timezone, 64)
+  if (tz && /^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,2}$/.test(tz)) out.timezone = tz
+  const risk = normalizeRisk((r as { riskLock?: unknown }).riskLock)
+  if (risk) out.riskLock = risk
+  if ((r as { autoPaused?: unknown }).autoPaused === true) out.autoPaused = true
+  if ((r as { autoAllowed?: unknown }).autoAllowed === true) out.autoAllowed = true
+  const region = (r as { region?: unknown }).region
+  if (region === 'cn' || region === 'global') out.region = region
+  const locale = cleanStr(r.locale, 35)
+  if (locale && /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(locale)) out.locale = locale
+  return out
+}
+
+function normalizeRisk(v: unknown): AccountRisk | undefined {
+  if (!v || typeof v !== 'object') return undefined
+  const r = v as Partial<AccountRisk>
+  if ((r.level !== 'ban' && r.level !== 'hold') || !isRiskKind(r.kind) || typeof r.at !== 'number') return undefined
+  const out: AccountRisk = { level: r.level, kind: r.kind, reason: cleanStr(r.reason, 200) ?? '风控信号', at: r.at }
+  if (typeof r.until === 'number' && Number.isFinite(r.until)) out.until = r.until
+  if (typeof r.holdUntil === 'number' && Number.isFinite(r.holdUntil)) out.holdUntil = r.holdUntil
+  const ev = cleanStr(r.evidence, 120)
+  if (ev) out.evidence = ev
+  if (r.simulated === true) out.simulated = true
+  if (typeof r.ackAt === 'number') out.ackAt = r.ackAt
   return out
 }
 

@@ -111,12 +111,13 @@ describe('messageToMarkdown / 前言', () => {
       ],
       [{ id: 'b', online: false, text: '' }]
     )
-    expect(p).toContain('`DeepSeek Harness`（本机 ACP Agent，默认）')
+    expect(p).toContain('「DeepSeek Harness」（默认）')
     expect(p).toContain('当前离线')
     expect(p).not.toContain('停用的')
-    expect(p).toContain('```lizhi-task')
-    // 前言里的示例本身就是合法任务单
-    expect(parseTaskEnvelopes(p)).toHaveLength(2)
+    expect(p).toContain('lizhi-task')
+    expect(p.length).toBeLessThanOrEqual(400)
+    // 前言里没有示例任务单，回显也不会被派单
+    expect(parseTaskEnvelopes(p)).toHaveLength(0)
   })
 })
 

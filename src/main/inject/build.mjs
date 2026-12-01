@@ -40,7 +40,8 @@ if (code.includes('__VERSION__')) {
   console.error('版本占位符没有被替换（压缩器改了写法？）')
   process.exit(1)
 }
-const body = `/* 自动生成，请勿手改：node src/main/inject/build.mjs */\n/* eslint-disable */\nexport const INJECT_VERSION = ${JSON.stringify(version)}\nexport const INJECT_SOURCE: string = ${JSON.stringify(`;(function(){\n${code}\n})();`)}\n`
+// sourceURL 设为 <anonymous>：错误栈里只显示通用的匿名脚本（不带应用名），钩子帧可按它过滤（page/stealth.ts）
+const body = `/* 自动生成，请勿手改：node src/main/inject/build.mjs */\n/* eslint-disable */\nexport const INJECT_VERSION = ${JSON.stringify(version)}\nexport const INJECT_SOURCE: string = ${JSON.stringify(`;(function(){\n${code}\n})();\n//# sourceURL=<anonymous>`)}\n`
 
 if (check) {
   const cur = existsSync(outFile) ? readFileSync(outFile, 'utf8') : ''

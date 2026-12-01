@@ -8,6 +8,7 @@ import { up } from './bridge'
 import { pageModel } from './automation'
 import { identityFromApis } from './platformApi'
 import { findFirst, qsa, type Site, visible } from './sites'
+import { CAPTCHA_CONTAINERS, captchaFrameName, classifyRiskText, frameLooksInteractive, type RiskHit } from './risk'
 
 const NOTICE_SEL = ['[role="alert"]', '[role="status"]', '[aria-live="assertive"]', '[data-testid*="toast" i]', '[class*="toast" i]', '[class*="banner" i]', '[class*="snackbar" i]', 'mat-snack-bar-container', '[class*="limit" i]']
 
@@ -119,10 +120,35 @@ export function detectQuota(site: Site): { text: string; until?: number } | null
   return { text: m[0], ...(until ? { until } : {}) }
 }
 
-export function detectCaptcha(): boolean {
-  if (qsa('iframe[src*="challenges.cloudflare.com"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="arkoselabs"], #challenge-form, #cf-challenge-running, .cf-turnstile').some(visible)) return true
+/** 页面里的验证码（可见且像在等用户操作的验证码 iframe / 容器，或挑战页标题）→ 服务名 */
+export function detectCaptcha(): string | null {
+  for (const f of qsa('iframe')) {
+    const name = captchaFrameName((f as HTMLIFrameElement).src || f.getAttribute('src') || '')
+    if (!name || !visible(f)) continue
+    const r = f.getBoundingClientRect()
+    if (frameLooksInteractive(r.width, r.height)) return name
+  }
+  for (const c of CAPTCHA_CONTAINERS) if (qsa(c.sel).some(visible)) return c.name
   const title = document.title || ''
-  return /just a moment|请稍候|verify you are human|attention required/i.test(title)
+  if (/just a moment|verify you are human|attention required|安全验证|人机验证/i.test(title)) return '人机验证'
+  return null
+}
+
+const RISK_SEL = ['[role="dialog"]', '[role="alertdialog"]', '[class*="modal" i]', '[class*="warn" i]', '[class*="notice" i]', '[class*="alert" i]', ...NOTICE_SEL]
+
+/** 风控：验证码，或提示条 / 对话框里的风控文字（环境不安全、异常访问、请求过于频繁…） */
+export function detectRisk(site: Site): RiskHit | null {
+  const cap = detectCaptcha()
+  if (cap) return { kind: 'captcha', reason: `网页要求完成人机验证（${cap}）` }
+  const parts: string[] = []
+  for (const s of RISK_SEL) {
+    for (const el of qsa(s)) {
+      if (!visible(el) || inComposer(el, site)) continue
+      const t = ((el as HTMLElement).innerText || '').trim()
+      if (t && t.length < 800) parts.push(t)
+    }
+  }
+  return parts.length ? classifyRiskText(parts.join('\n')) : null
 }
 
 export function detectLoginWall(site: Site): boolean {
@@ -141,14 +167,16 @@ let lastModel = ''
 export function startSignals(platform: Platform, site: Site, extraModel: () => string | undefined): void {
   const tick = async (): Promise<void> => {
     try {
-      const captcha = detectCaptcha()
-      const login = !captcha && detectLoginWall(site)
-      const quota = !captcha && !login ? detectQuota(site) : null
-      const state = captcha ? 'captcha' : login ? 'login' : quota ? `quota:${quota.text}` : 'ok'
+      const risk = detectRisk(site)
+      const login = !risk && detectLoginWall(site)
+      const quota = !risk && !login ? detectQuota(site) : null
+      const state = risk ? `risk:${risk.kind}:${risk.reason}` : login ? 'login' : quota ? `quota:${quota.text}` : 'ok'
       if (state !== lastState) {
+        const wasRisk = lastState.startsWith('risk:')
         lastState = state
-        if (captcha) up({ type: 'captcha' })
-        else if (login) up({ type: 'needs_login' })
+        if (risk) up({ type: 'risk', kind: risk.kind, reason: risk.reason, source: 'page' })
+        else if (wasRisk) up({ type: 'risk', cleared: true })
+        if (login) up({ type: 'needs_login' })
         else if (quota) up({ type: 'quota', ...(quota.until ? { until: quota.until } : {}), text: quota.text })
       }
       if (state === 'ok') await reportIdentity(platform, site, extraModel())

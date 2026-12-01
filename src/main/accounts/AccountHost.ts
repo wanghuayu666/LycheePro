@@ -12,7 +12,10 @@
  *    冷 = 销毁视图只留分区登录数据。闲置 10 分钟的暖账号降冷；同平台同出口（代理配置相同）只暖 1 个；
  *    冷→暖只在用户意图预热（prewarm：@ 选中 / 侧栏选中，去抖 300ms）时发生，预热并发 2、排队；冷→热（发送 / 显示）立即。
  *    探测、登录复查、/eval 不唤醒冷账号；冷账号每 30 分钟轮流短暂唤醒 1 个做登录态检查（设置可关），检查完立即回冷
- *  - 干净 Chrome UA；Google 登录走 UA 守卫，弹窗在同分区应用内子窗口打开
+ *  - 干净 Chrome UA；所有域名的 Client Hints 与页面内 userAgentData 与 UA 一致（browserIdentity.ts，FIXPLAN #36）；
+ *    Google 登录走 UA 守卫，弹窗在同分区应用内子窗口打开
+ *  - 分区独占（partitionLock.ts）：另一程序（如旧荔枝）正在用同一账号的登录数据时，该账号置为异常、不加载网页
+ *  - 登录态定时复查每个账号最多 30 分钟一次（显示中的原网页除外）；事件触发的检测（导航、cookie 变化）照常
  *  - 登录检测：cookie 规则 + 页面探针；cookie 变化 / 导航后重新检测
  *  - CapUp/CapDown：preload 通过 CAP_CH.up 上报，按 sender.id 找到账号分发给订阅者
  */
@@ -22,8 +25,10 @@ import { join } from 'node:path'
 import { execFile, execFileSync } from 'node:child_process'
 import { freemem, totalmem } from 'node:os'
 import {
+  app,
   BrowserWindow,
   ipcMain,
+  Notification,
   session as electronSession,
   shell,
   WebContentsView,
@@ -32,19 +37,26 @@ import {
   type Session,
   type WebContents
 } from 'electron'
-import type { AccountNavAction, ViewBounds } from '@shared/api'
+import type { AccountNavAction, AccountNetInput, ViewBounds } from '@shared/api'
 import { CAP_CH, type CapDown, type CapUp } from '@shared/capture'
-import { PLATFORM_HOME, PLATFORM_LABEL, type AccountInfo, type AccountStatus, type AppSettings, type Platform } from '@shared/types'
+import { PLATFORM_HOME, PLATFORM_LABEL, type AccountInfo, type AccountRisk, type AccountStatus, type AppSettings, type Platform } from '@shared/types'
+import { profileOf, regionOf, RISK_HOLD_MS, severityOf, webrtcPolicyFor, type RiskKind } from '../../shared/riskProfile'
+import { riskConfig } from '../risk/riskConfig'
 import type { IAccountHost } from '../contracts'
 import { emit, handle } from '../ipc'
 import { dataDir, JsonDoc, writeJsonNow } from '../store/jsonStore'
 import { attachGoogleOAuthWebContentsGuard, installGoogleOAuthHeaderGuard } from './googleOAuthUaGuard'
+import { acceptLanguageFor, applyPageIdentity, buildChromeClientHints, chromeDefaultLanguages, installSessionIdentity, pagePermissionAllowed, updatePageIdentity, type PageIdentityOptions, type SessionIdentity } from './browserIdentity'
+import { exitGeoFrom, normalizeLocale, normalizeTimezone, type ExitGeo } from './netIdentity'
+import { PartitionLocks } from './partitionLock'
 import { AUTH_COOKIE_RULES, cleanIdentity, decideLogin, findDuplicateAccount, isAuthCookieName, LOGIN_PAGE_URL, type LoginProbeResult, type LoginState } from './loginDetect'
 import { buildLoginProbeScript } from './loginProbe'
 import { maskProxyUrl, requireValidProxyUrl, restoreMaskedPassword, toElectronProxy, type ElectronProxyPlan } from './proxy'
 import {
   computeStatus,
+  holdActive,
   isPlatform,
+  riskText,
   normalizeAccountsFile,
   partitionFor,
   type AccountsFile,
@@ -132,6 +144,13 @@ const PREWARM_DEBOUNCE_MS = 300
 const COLD_CHECK_EVERY_MS = 30 * 60_000
 const COLD_CHECK_SETTLE_MS = 8_000
 const COLD_CHECK_MAX_MS = 60_000
+/** 未登录 / 无法确认的常驻账号定时复查间隔（与冷检一致；原网页显示中时不限） */
+const LOGIN_RECHECK_MS = 30 * 60_000
+/** 别的程序占用账号分区的检查间隔 */
+/** 别的程序是否在用同一分区：每分钟查一次（lsof 一次查完全部账号；FIXPLAN #37 P1-8） */
+const FOREIGN_LOCK_CHECK_MS = 60_000
+/** 空闲暂停脚本在独立的隔离 world 里执行（不在页面 window 上留任何变量） */
+const IDLE_WORLD_ID = 1999
 /** 关掉网页里的所有窗口拖拽区（用户级样式 + !important，优先于网页自己的 !important） */
 const NO_DRAG_CSS = '*,*::before,*::after{-webkit-app-region:no-drag !important;app-region:no-drag !important}'
 
@@ -145,6 +164,14 @@ function live(wc: WebContents | undefined | null): WebContents | null {
 
 function isHttpUrl(url: string): boolean {
   return /^https?:\/\//i.test(url)
+}
+
+function sameHost(a: string, b: string): boolean {
+  try {
+    return isHttpUrl(a) && new URL(a).hostname === new URL(b).hostname
+  } catch {
+    return false
+  }
 }
 
 function normalizeBounds(b: ViewBounds): Rectangle {
@@ -175,6 +202,10 @@ export class AccountHost implements IAccountHost {
   private readonly rt = new Map<string, Runtime>()
   private readonly upSubs = new Set<(accountId: string, msg: CapUp) => void>()
   private readonly loginOnCreate = new Set<string>()
+  /** 出口探测串行队列（临时分区共用） */
+  private probeChain: Promise<unknown> = Promise.resolve()
+  /** 冷唤醒直接打开的地址（本会话的原网页线程），省掉「先开首页再跳线程」的一次整页加载（FIXPLAN #37 P1-8） */
+  private readonly wakeUrl = new Map<string, string>()
   private readonly preparedSessions = new WeakSet<Session>()
   private readonly cookieWatched = new Set<string>()
   private readonly proxyCreds = new Map<string, ElectronProxyPlan['credentials']>()
@@ -199,6 +230,10 @@ export class AccountHost implements IAccountHost {
   private readonly lastChecked = new Map<string, number>()
   private lastColdCheckAt = Date.now()
   private memSampling = false
+  /** 账号分区独占锁 */
+  private readonly locks: PartitionLocks
+  /** 各账号最近一次登录检测时间（定时复查限频用） */
+  private readonly loginCheckedAt = new Map<string, number>()
   private readonly onCapUp = (event: IpcMainEvent, msg: CapUp): void => this.handleCapUp(event, msg)
 
   constructor(private readonly opts: AccountHostOptions) {
@@ -206,6 +241,7 @@ export class AccountHost implements IAccountHost {
     const defaultLabel = (p: Platform): string => PLATFORM_LABEL[p]
     this.doc = new JsonDoc<AccountsFile>(file, { version: 1, accounts: [] })
     this.doc.set(normalizeAccountsFile(this.doc.get(), defaultLabel))
+    this.locks = new PartitionLocks(app.getPath('userData'), app.getPath('appData'), (t) => console.warn(t))
     ipcMain.on(CAP_CH.up, this.onCapUp)
   }
 
@@ -220,10 +256,16 @@ export class AccountHost implements IAccountHost {
     return a ? this.describe(a) : undefined
   }
 
-  async ensure(id: string): Promise<WebContents | null> {
+  async ensure(id: string, opts: { url?: string } = {}): Promise<WebContents | null> {
     const a = this.storedOne(id)
     if (!a || !a.enabled || this.disposed) return null
     this.start()
+    // 冷账号：唤醒时直接打开目标线程（只认本平台站点）
+    if (!this.views.has(id) && opts.url && sameHost(opts.url, PLATFORM_HOME[a.platform])) this.wakeUrl.set(id, opts.url)
+    if (!this.views.has(id) && this.locks.acquire(id)) {
+      this.changed()
+      return null
+    }
     this.touch(id)
     // 钉住：唤醒 / 等待加载期间算热，不会被任何上限挤掉
     this.pin(id)
@@ -419,15 +461,19 @@ export class AccountHost implements IAccountHost {
 
   registerIpc(): void {
     handle('accounts', 'list', () => this.list())
-    handle('accounts', 'add', (platform: Platform, label?: string) => this.add(platform, label))
+    handle('accounts', 'add', (platform: Platform, label?: string, net?: AccountNetInput) => this.add(platform, label, net))
     handle('accounts', 'remove', (id: string) => this.remove(id))
     handle('accounts', 'setEnabled', (id: string, enabled: boolean) => this.setEnabled(id, enabled))
     handle('accounts', 'rename', (id: string, label: string) => this.rename(id, label))
     handle('accounts', 'reload', (id: string) => this.reload(id))
     handle('accounts', 'show', (id: string, bounds: ViewBounds | null) => this.show(id, bounds))
-    handle('accounts', 'setProxy', (id: string, proxy: string | null) => this.setProxy(id, proxy))
+    handle('accounts', 'setProxy', (id: string, proxy: string | null, extra?: { timezone?: string | null; locale?: string | null }) => this.setProxy(id, proxy, extra))
+    handle('accounts', 'detectExit', (id: string, proxy?: string | null) => this.detectExit(id, proxy))
+    handle('accounts', 'detectExitFor', (proxy: string | null) => this.detectExitFor(proxy))
     handle('accounts', 'nav', (id: string, action: AccountNavAction, url?: string) => this.nav(id, action, url))
     handle('accounts', 'prewarm', (id: string) => this.prewarm(id))
+    handle('accounts', 'resumeAuto', (id: string) => this.resumeAuto(id))
+    handle('accounts', 'ackRisk', (id: string) => this.ackRisk(id))
     this.start()
   }
 
@@ -449,6 +495,7 @@ export class AccountHost implements IAccountHost {
     if (this.parking && !this.parking.isDestroyed()) this.parking.destroy()
     this.parking = null
     this.upSubs.clear()
+    this.locks.releaseAll()
     try {
       writeJsonNow(this.doc.file, this.doc.get())
     } catch {
@@ -465,6 +512,8 @@ export class AccountHost implements IAccountHost {
     this.lastColdCheckAt = Date.now()
     // 启动时同步采一次压力：内存已紧张时不先把全部账号建出来
     this.samplePressure(true)
+    // 别的程序（旧荔枝等）是否正在用同一账号的登录数据：异步查一次（账号启动时都是冷的，用到前查完）
+    void this.checkForeignLocks()
     this.reconcile()
     this.tick = setInterval(() => this.onTick(), LOGIN_CHECK_TICK_MS)
   }
@@ -474,17 +523,46 @@ export class AccountHost implements IAccountHost {
     this.reconcile()
   }
 
-  add(platform: Platform, label?: string): AccountInfo {
+  /**
+   * 添加账号。net（选填）= 代理 / 时区 / 语言：先校验；填了代理先做一次连通检测（临时分区，不带账号 cookie，12 秒超时；
+   * 带认证的代理无法检测，跳过检测直接保存），再在新分区上套好代理——都在首次加载登录页之前。
+   * 任何一步失败都不创建账号，错误抛给弹窗显示。
+   */
+  async add(platform: Platform, label?: string, net?: AccountNetInput): Promise<AccountInfo> {
     if (!isPlatform(platform)) throw new Error(`不支持的平台: ${String(platform)}`)
     const base = PLATFORM_LABEL[platform]
+    // 校验（无效直接抛错，不创建）
+    const proxy = requireValidProxyUrl(net?.proxy ?? null)
+    const plan = toElectronProxy(proxy)
+    const timezone = normalizeTimezone(net?.timezone)
+    const locale = normalizeLocale(net?.locale)
+    if (proxy && !plan.credentials) {
+      const probe = await this.probeExit(proxy)
+      if (!probe.reachable) throw new Error('代理连不通（12 秒内没有响应），账号未创建。请检查代理地址，或先留空直连')
+    }
+    const id = randomUUID()
+    if (proxy) {
+      const ses = electronSession.fromPartition(partitionFor(id))
+      try {
+        await this.applyProxy(id, ses, plan)
+      } catch (e) {
+        this.proxyCreds.delete(id)
+        void ses.clearStorageData().catch(() => undefined)
+        throw new Error(`代理设置失败，账号未创建：${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
     const a: StoredAccount = {
-      id: randomUUID(),
+      id,
       platform,
       // 标签名选填，限宽（8 个英文 / 6 个汉字）；不填存平台名，显示时自动用登录邮箱前缀
       label: (typeof label === 'string' && clampLabel(label)) || base,
       enabled: true,
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      ...(proxy ? { proxy } : {}),
+      ...(timezone ? { timezone } : {}),
+      ...(locale ? { locale } : {})
     }
+    if (proxy || timezone || locale) console.warn(`[accounts ${id}] 新账号网络：${proxy ? `代理 ${maskProxyUrl(proxy)}` : '直连'} · ${timezone ?? '系统时区'} · ${locale ?? '系统语言'}`)
     this.doc.update((d) => {
       d.accounts.push(a)
     })
@@ -515,6 +593,8 @@ export class AccountHost implements IAccountHost {
     this.lastChecked.delete(id)
     this.proxyCreds.delete(id)
     this.loginOnCreate.delete(id)
+    this.loginCheckedAt.delete(id)
+    this.locks.release(id)
     this.doc.update((d) => {
       d.accounts = d.accounts.filter((x) => x.id !== id)
     })
@@ -530,8 +610,14 @@ export class AccountHost implements IAccountHost {
   }
 
   setEnabled(id: string, enabled: boolean): void {
-    if (!this.storedOne(id)) throw new Error(`账号不存在: ${id}`)
+    const cur = this.storedOne(id)
+    if (!cur) throw new Error(`账号不存在: ${id}`)
     this.patchStored(id, { enabled: !!enabled })
+    // 封号 / 禁言停用的账号由用户手动启用：保留锁记录（横幅不再弹），仍不参与自动使用，直到点「恢复自动使用」
+    if (enabled && cur.riskLock?.level === 'ban') {
+      this.patchStored(id, { riskLock: { ...cur.riskLock, ackAt: cur.riskLock.ackAt ?? Date.now() }, autoPaused: true })
+      console.warn(`[风控] ${cur.platform} ${cur.label} 用户手动启用（之前：${cur.riskLock.reason}）`)
+    }
     if (!enabled) {
       this.destroyView(id)
       const r = this.runtime(id)
@@ -543,6 +629,124 @@ export class AccountHost implements IAccountHost {
     }
     this.reconcile()
     this.changed()
+  }
+
+  /* ------------------------------------------------------------------ 风控锁（FIXPLAN #37） */
+
+  /**
+   * 记下风控信号并处置（所有平台同一套）：
+   *  - 封号 / 禁言（ban）→ 账号永久停用（enabled=false），到期也不自动恢复，只能用户手动启用；
+   *  - 风控挑战 / 验证码 / 限流（hold）→ 停止该账号所有自动用途 24 小时，期间手动消息也先提示去原网页处理；
+   * 两者都会让账号退出自动使用（轮询 / 广播 / 派单），直到用户点「恢复自动使用」。弹系统通知（同一锁不重复弹）。
+   * 返回新的锁；已有更重 / 相同的锁时返回 null。
+   */
+  applyRisk(id: string, hit: { kind: RiskKind; reason: string; until?: number; evidence?: string; simulated?: boolean }): AccountRisk | null {
+    const a = this.storedOne(id)
+    if (!a) return null
+    const now = Date.now()
+    const level = severityOf(hit.kind)
+    const prev = a.riskLock
+    if (prev) {
+      if (prev.level === 'ban' && !a.enabled) return null
+      if (level === 'hold' && prev.level === 'hold' && holdActive(prev, now) && prev.kind === hit.kind) return null
+    }
+    const lock: AccountRisk = {
+      level,
+      kind: hit.kind,
+      reason: hit.reason.slice(0, 200),
+      at: now,
+      ...(hit.until ? { until: hit.until } : {}),
+      ...(level === 'hold' ? { holdUntil: now + RISK_HOLD_MS } : {}),
+      ...(hit.evidence ? { evidence: hit.evidence.slice(0, 200) } : {}),
+      ...(hit.simulated ? { simulated: true } : {})
+    }
+    this.patchStored(id, { riskLock: lock, autoPaused: true, ...(level === 'ban' ? { enabled: false } : {}) })
+    if (level === 'ban') {
+      this.destroyView(id)
+      const r = this.runtime(id)
+      r.run = undefined
+      this.intent.delete(id)
+      this.checking.delete(id)
+    }
+    // 用户手动启用后平台仍报同一禁言（同一到期时间）：照样停用，但不重复弹横幅 / 通知
+    const repeat = !!prev && prev.level === 'ban' && level === 'ban' && prev.kind === lock.kind && (prev.until ?? 0) === (lock.until ?? 0) && !!prev.ackAt
+    if (repeat) this.patchStored(id, { riskLock: { ...lock, ackAt: prev!.ackAt } })
+    console.warn(`[风控] ${a.platform} ${a.label} ${level === 'ban' ? '永久停用' : '暂停自动用途 24 小时'}：${lock.reason}${lock.evidence ? `（${lock.evidence}）` : ''}${hit.simulated ? '（本地模拟）' : ''}${repeat ? '（同一禁言，已提示过）' : ''}`)
+    if (!repeat) this.notifyRisk(a, lock)
+    this.reconcile()
+    this.changed()
+    return lock
+  }
+
+  /** 「疑似」通知节流：每账号每小时最多一次 */
+  private readonly suspectNotifiedAt = new Map<string, number>()
+
+  /**
+   * 疑似封号 / 禁言（FIXPLAN #38）：只有一个非决定性信号，10 分钟内没有第二个独立信号确认 → 不停用、不退出自动使用，
+   * 只记日志 + 系统通知提示（每账号每小时最多一次）。
+   */
+  suspectRisk(id: string, hit: { kind: RiskKind; reason: string; evidence?: string; endpoint?: string }): void {
+    const a = this.storedOne(id)
+    if (!a) return
+    console.warn(`[风控] ${a.platform} ${a.label} 疑似：${hit.reason}（${hit.evidence ?? hit.kind}${hit.endpoint ? ` @ ${hit.endpoint}` : ''}）——单一信号，未停用；10 分钟内若有第二个独立信号才停用`)
+    const now = Date.now()
+    if (now - (this.suspectNotifiedAt.get(id) ?? 0) < 60 * 60_000) return
+    this.suspectNotifiedAt.set(id, now)
+    try {
+      if (!Notification.isSupported()) return
+      new Notification({
+        title: `荔枝Pro · ${PLATFORM_LABEL[a.platform]} · ${a.label} 疑似风控（未停用）`,
+        body: `${hit.reason}。只有一个信号，账号照常可用；若原网页确有封禁 / 禁言提示，请在侧栏手动停用。`,
+        silent: true
+      }).show()
+    } catch (e) {
+      console.warn('[风控] 系统通知失败', String((e as Error)?.message || e))
+    }
+  }
+
+  private notifyRisk(a: StoredAccount, lock: AccountRisk): void {
+    try {
+      if (!Notification.isSupported()) return
+      const who = `${PLATFORM_LABEL[a.platform]} · ${a.label}`
+      new Notification({
+        title: lock.level === 'ban' ? `荔枝Pro · ${who} 已停用（风控）` : `荔枝Pro · ${who} 暂停自动使用`,
+        body: riskText(lock),
+        silent: false
+      }).show()
+    } catch (e) {
+      console.warn('[风控] 系统通知失败', String((e as Error)?.message || e))
+    }
+  }
+
+  /** 用户手动恢复自动使用：清 hold 锁与「退出自动使用」；高风险平台记下用户放开。封号停用的要先手动启用 */
+  resumeAuto(id: string): void {
+    const a = this.storedOne(id)
+    if (!a) throw new Error(`账号不存在: ${id}`)
+    if (!a.enabled) throw new Error('账号已停用：请先确认原网页已恢复正常，再手动启用')
+    const high = profileOf(a.platform, riskConfig()).riskLevel === 'high'
+    this.patchStored(id, { autoPaused: false, riskLock: undefined, ...(high ? { autoAllowed: true } : {}) })
+    const r = this.runtime(id)
+    if (r.run?.status === 'cooldown') r.run = undefined
+    console.warn(`[风控] ${a.platform} ${a.label} 用户手动恢复自动使用${a.riskLock ? `（之前：${a.riskLock.reason}）` : ''}`)
+    this.changed()
+  }
+
+  ackRisk(id: string): void {
+    const a = this.storedOne(id)
+    if (!a?.riskLock || a.riskLock.ackAt) return
+    this.patchStored(id, { riskLock: { ...a.riskLock, ackAt: Date.now() } })
+    this.changed()
+  }
+
+  /** 视图是否挂在某个窗口上（主窗口或停车窗口；摘下的空闲视图不算）——焦点仿真只在这时开启（FIXPLAN #37 P1-9） */
+  isAttached(id: string): boolean {
+    const m = this.views.get(id)
+    return !!m && live(m.wc) !== null && m.mount !== 'detached'
+  }
+
+  /** 视图是否在主窗口里显示 */
+  isShown(id: string): boolean {
+    return !!this.views.get(id)?.visible
   }
 
   rename(id: string, label: string): void {
@@ -605,14 +809,32 @@ export class AccountHost implements IAccountHost {
     this.changed()
   }
 
-  async setProxy(id: string, proxy: string | null): Promise<void> {
+  /**
+   * 账号网络身份：代理 + 出口时区 / 语言（FIXPLAN #38）。extra 不传时时区 / 语言不变；传 null / 空串 = 恢复系统值。
+   * 生效：会话请求头（Accept-Language）、页面 CDP（时区 / 语言 / navigator.languages）、WebRTC 策略（有代理时只走代理），然后重载页面。
+   */
+  async setProxy(id: string, proxy: string | null, extra?: { timezone?: string | null; locale?: string | null }): Promise<void> {
     const a = this.storedOne(id)
     if (!a) throw new Error(`账号不存在: ${id}`)
     const restored = restoreMaskedPassword(proxy, a.proxy)
     const normalized = requireValidProxyUrl(restored)
     const plan = toElectronProxy(normalized) // 先校验（不支持的组合直接抛错，不落盘）
-    this.patchStored(id, { proxy: normalized })
+    const patch: Partial<StoredAccount> = { proxy: normalized }
+    if (extra && 'timezone' in extra) patch.timezone = normalizeTimezone(extra.timezone) // 无效抛错
+    if (extra && 'locale' in extra) patch.locale = normalizeLocale(extra.locale)
+    this.patchStored(id, patch)
     const ses = electronSession.fromPartition(partitionFor(id))
+    const cur = this.storedOne(id)
+    if (cur && this.preparedSessions.has(ses)) installSessionIdentity(ses, this.identityFor(cur, ses))
+    const live0 = this.webContents(id)
+    if (cur && live0) {
+      try {
+        live0.setWebRTCIPHandlingPolicy(webrtcPolicyFor(!!cur.proxy))
+      } catch {
+        /* ignore */
+      }
+      await updatePageIdentity(live0, this.identityFor(cur, ses), this.pageOptsFor(cur)).catch(() => undefined)
+    }
     await this.applyProxy(id, ses, plan)
     try {
       await ses.closeAllConnections()
@@ -644,6 +866,11 @@ export class AccountHost implements IAccountHost {
       const next: StoredAccount = { ...d.accounts[i], ...patch }
       if (!next.proxy) delete next.proxy
       if (!next.identity) delete next.identity
+      if (!next.timezone) delete next.timezone
+      if (!next.locale) delete next.locale
+      if (!next.riskLock) delete next.riskLock
+      if (!next.autoPaused) delete next.autoPaused
+      if (!next.autoAllowed) delete next.autoAllowed
       d.accounts[i] = next
     })
   }
@@ -678,7 +905,9 @@ export class AccountHost implements IAccountHost {
       duplicateOf: dup?.label,
       now: Date.now(),
       waking,
-      lastLogin: r.lastLogin ?? null
+      lastLogin: r.lastLogin ?? null,
+      blocked: m ? undefined : this.locks.conflictOf(a.id),
+      ...(a.riskLock ? { risk: a.riskLock } : {})
     })
     const info: AccountInfo = {
       id: a.id,
@@ -697,6 +926,15 @@ export class AccountHost implements IAccountHost {
     if (s.cooldownUntil) info.cooldownUntil = s.cooldownUntil
     const masked = maskProxyUrl(a.proxy)
     if (masked) info.proxy = masked
+    if (a.timezone) info.timezone = a.timezone
+    if (a.locale) info.locale = a.locale
+    const cfg = riskConfig()
+    const prof = profileOf(a.platform, cfg)
+    info.region = regionOf(a.platform, a.region, cfg)
+    info.riskLevel = prof.riskLevel
+    if (a.riskLock) info.risk = a.riskLock
+    if (a.autoPaused) info.autoOff = 'risk'
+    else if (prof.riskLevel === 'high' && !a.autoAllowed) info.autoOff = 'level'
     return info
   }
 
@@ -711,14 +949,37 @@ export class AccountHost implements IAccountHost {
 
   private onTick(): void {
     if (this.disposed) return
+    const now = Date.now()
     this.samplePressure()
     this.maybeColdCheck()
+    if (now - this.locks.foreignCheckedAt >= FOREIGN_LOCK_CHECK_MS) void this.checkForeignLocks()
     this.reconcile()
-    // 未登录 / 无法确认的账号定期复查（DeepSeek 等不靠 cookie 的平台依赖这里）
-    for (const id of this.views.keys()) {
+    // 未登录 / 无法确认的账号定期复查（DeepSeek 等不靠 cookie 的平台依赖这里）：每个账号最多 30 分钟一次（与冷检一致），
+    // 原网页正在显示（用户可能正在登录）时不限；导航 / cookie 变化触发的检测照常
+    for (const [id, m] of this.views) {
       const r = this.runtime(id)
-      if (r.login !== 'logged_in' || r.run?.status === 'needs_login') void this.checkLogin(id)
+      if (r.login === 'logged_in' && r.run?.status !== 'needs_login') continue
+      if (!m.visible && now - (this.loginCheckedAt.get(id) ?? 0) < LOGIN_RECHECK_MS) continue
+      void this.checkLogin(id)
     }
+  }
+
+  /** 查别的程序是否正在用同一账号的登录数据；正在常驻的冲突账号立即关掉网页 */
+  private async checkForeignLocks(): Promise<void> {
+    try {
+      await this.locks.refreshForeign(this.stored().map((a) => a.id))
+    } catch (e) {
+      console.warn('[分区锁] 检查失败', String(e))
+      return
+    }
+    if (this.disposed) return
+    for (const id of Array.from(this.views.keys())) {
+      if (this.locks.acquire(id)) {
+        console.warn(`[accounts ${id}] 另一程序正在使用此账号，关闭网页`)
+        this.destroyView(id)
+      }
+    }
+    this.changed()
   }
 
   // ------------------------------------------------------------------ 常驻名额
@@ -770,6 +1031,11 @@ export class AccountHost implements IAccountHost {
     for (const id of plan.create) {
       const a = this.storedOne(id)
       if (!a || this.views.has(id)) continue
+      // 另一程序正在用同一账号的登录数据：不加载（状态显示「另一程序正在使用此账号」）
+      if (this.locks.acquire(id)) {
+        mutated = true
+        continue
+      }
       this.createView(a)
       mutated = true
     }
@@ -781,13 +1047,22 @@ export class AccountHost implements IAccountHost {
     if (mutated) this.changed()
   }
 
-  /** 冷账号登录态 / 额度检查：每 30 分钟轮流短暂唤醒 1 个（设置 coldCheck=false 关闭） */
+  /**
+   * 冷账号登录态 / 额度检查：每 30 分钟轮流短暂唤醒 1 个。
+   * FIXPLAN #37 P1-8：每次检查都是一次无人值守的整页加载，默认关闭（设置 coldCheck=true 才开）；
+   * 有风控记录 / 高风险平台的账号永不参与。
+   */
   private maybeColdCheck(): void {
-    if (this.opts.settings()?.coldCheck === false || this.checking.size) return
+    if (this.opts.settings()?.coldCheck !== true || this.checking.size) return
     const now = Date.now()
     if (now - this.lastColdCheckAt < COLD_CHECK_EVERY_MS) return
     this.lastColdCheckAt = now
-    const id = pickColdCheck(this.stored(), (x) => this.tierOf(x), this.lastChecked)
+    const cfg = riskConfig()
+    const id = pickColdCheck(
+      this.stored().filter((a) => !a.riskLock && !a.autoPaused && profileOf(a.platform, cfg).riskLevel !== 'high'),
+      (x) => this.tierOf(x),
+      this.lastChecked
+    )
     if (!id) return
     this.lastChecked.set(id, now)
     this.checking.add(id)
@@ -818,7 +1093,13 @@ export class AccountHost implements IAccountHost {
     if (this.preparedSessions.has(ses)) return ses
     this.preparedSessions.add(ses)
     const clean = cleanUserAgent(ses.getUserAgent())
-    if (ses.getUserAgent() !== clean) ses.setUserAgent(clean)
+    // 语言列表按真 Chrome 的默认规则（zh-CN,zh），而不是 macOS 偏好语言列表（FIXPLAN #37 P2-10）
+    ses.setUserAgent(clean, chromeDefaultLanguages(app.getLocale()))
+    // 通知 / 定位 / 读剪贴板等权限默认拒绝（Electron 默认全授予，与真 Chrome 不一致）
+    ses.setPermissionCheckHandler((_wc, permission) => pagePermissionAllowed(permission))
+    ses.setPermissionRequestHandler((_wc, permission, cb) => cb(pagePermissionAllowed(permission)))
+    // 所有域名的 UA / Sec-CH-UA* 与「同版本 Google Chrome」一致（一个 onBeforeSendHeaders 覆盖全部；Google 守卫复用它）
+    installSessionIdentity(ses, this.identityFor(a, ses))
     installGoogleOAuthHeaderGuard(ses)
     try {
       void this.applyProxy(a.id, ses, toElectronProxy(a.proxy))
@@ -828,6 +1109,88 @@ export class AccountHost implements IAccountHost {
     }
     this.watchLoginCookies(a.id, ses, a.platform)
     return ses
+  }
+
+  /** 账号的浏览器身份：干净 UA + 同版本 Google Chrome 的 Client Hints；账号设置了语言就按它（与代理出口一致），否则按真 Chrome 默认 */
+  private identityFor(a: StoredAccount, ses: Session): SessionIdentity {
+    const sysVer = (process as NodeJS.Process & { getSystemVersion?: () => string }).getSystemVersion?.()
+    const ident: SessionIdentity = {
+      userAgent: cleanUserAgent(ses.getUserAgent()),
+      hints: buildChromeClientHints(process.versions.chrome, process.platform, process.arch, sysVer)
+    }
+    if (a.locale) ident.acceptLanguage = acceptLanguageFor(a.locale)
+    else ident.pageLanguages = chromeDefaultLanguages(app.getLocale())
+    return ident
+  }
+
+  /** 页面时区 / 语言覆盖：账号设置了才覆盖（留空 = 系统值） */
+  private pageOptsFor(a: StoredAccount): PageIdentityOptions {
+    return {
+      ...(a.timezone ? { timezone: a.timezone } : {}),
+      ...(a.locale ? { locale: a.locale } : {}),
+      log: (t) => console.warn(`[accounts ${a.id}] ${t}`)
+    }
+  }
+
+  /**
+   * 检测出口（FIXPLAN #38「按出口填写」）：经该账号的会话（含代理；proxy 参数给了就先临时用它）请求公开的 IP 归属接口，
+   * 返回出口国家与时区、建议语言。不经过账号网页，不带账号 cookie。
+   */
+  async detectExit(id: string, proxy?: string | null): Promise<ExitGeo> {
+    const a = this.storedOne(id)
+    if (!a) throw new Error(`账号不存在: ${id}`)
+    const ses = electronSession.fromPartition(`lizhi-exit-probe-${id.slice(0, 8)}`)
+    const raw = proxy === undefined ? a.proxy : restoreMaskedPassword(proxy, a.proxy)
+    const plan = toElectronProxy(requireValidProxyUrl(raw))
+    await ses.setProxy(plan.config)
+    const res = await withTimeout(
+      ses.fetch('https://ipinfo.io/json', { headers: { Accept: 'application/json' }, credentials: 'omit', cache: 'no-store' } as RequestInit).then(async (r) => (r.ok ? ((await r.json()) as unknown) : null))
+        .catch(() => null),
+      12_000,
+      null
+    )
+    const geo = exitGeoFrom(res)
+    if (!geo) throw new Error(plan.credentials ? '检测失败：带认证的代理暂不支持出口检测，请手动填写时区与语言' : '检测失败：出口不可达或接口无响应')
+    return geo
+  }
+
+  /**
+   * 检测出口（FIXPLAN #38，不需要账号）：用临时内存分区（不持久化、不带任何账号 cookie）与给定代理请求 IP 归属接口。
+   * proxy 为 null / 空 = 直连。带认证的代理无法在这里检测，直接报错提示手动填写。
+   */
+  async detectExitFor(proxy: string | null): Promise<ExitGeo> {
+    const normalized = requireValidProxyUrl(proxy)
+    const plan = toElectronProxy(normalized)
+    if (plan.credentials) throw new Error('检测失败：带认证的代理暂不支持出口检测，请手动填写时区与语言')
+    const r = await this.probeExit(normalized)
+    if (!r.geo) throw new Error(r.reachable ? '检测失败：IP 归属接口没有返回位置信息，请手动填写时区与语言' : '检测失败：出口不可达或接口无响应')
+    return r.geo
+  }
+
+  /** 临时分区探测出口（串行：同一临时分区一次只用一个代理） */
+  private probeExit(normalized: string | undefined): Promise<{ reachable: boolean; geo: ExitGeo | null }> {
+    const run = async (): Promise<{ reachable: boolean; geo: ExitGeo | null }> => {
+      const ses = electronSession.fromPartition('lizhi-exit-probe-new')
+      await ses.setProxy(toElectronProxy(normalized).config)
+      try {
+        await ses.closeAllConnections()
+      } catch {
+        /* ignore */
+      }
+      const res = await withTimeout(
+        ses
+          .fetch('https://ipinfo.io/json', { headers: { Accept: 'application/json' }, credentials: 'omit', cache: 'no-store' } as RequestInit)
+          .then(async (r) => ({ body: r.ok ? ((await r.json().catch(() => null)) as unknown) : null }))
+          .catch(() => null),
+        12_000,
+        null
+      )
+      void ses.clearStorageData().catch(() => undefined)
+      return { reachable: !!res, geo: res ? exitGeoFrom(res.body) : null }
+    }
+    const p = this.probeChain.then(run, run)
+    this.probeChain = p.catch(() => undefined)
+    return p
   }
 
   private async applyProxy(id: string, ses: Session, plan: ElectronProxyPlan): Promise<void> {
@@ -942,6 +1305,12 @@ export class AccountHost implements IAccountHost {
     const wc = view.webContents
     wc.setBackgroundThrottling(false)
     wc.setUserAgent(ses.getUserAgent())
+    // WebRTC 不泄露内网地址 / 其它网卡；配了代理时只走代理（与出口一致，FIXPLAN #38）
+    try {
+      wc.setWebRTCIPHandlingPolicy(webrtcPolicyFor(!!a.proxy))
+    } catch {
+      /* ignore */
+    }
     let markReady: () => void = () => {}
     const ready = new Promise<void>((res) => (markReady = res))
     const m: Managed = {
@@ -1056,11 +1425,20 @@ export class AccountHost implements IAccountHost {
     })
 
     this.park(m)
-    const startUrl = this.loginOnCreate.delete(a.id) ? LOGIN_PAGE_URL[a.platform] : PLATFORM_HOME[a.platform]
-    void wc.loadURL(startUrl).catch((e: unknown) => {
-      // ERR_ABORTED 常见于登录页立即重定向，不算失败
-      if (!/ERR_ABORTED/.test(String(e))) console.warn(`[accounts ${a.id}] 加载失败`, String(e))
-    })
+    const wake = this.wakeUrl.get(a.id)
+    this.wakeUrl.delete(a.id)
+    const startUrl = this.loginOnCreate.delete(a.id) ? LOGIN_PAGE_URL[a.platform] : wake ?? PLATFORM_HOME[a.platform]
+    // 页面身份（原生 navigator.userAgentData 等）必须在第一个请求之前设好；时区 / 语言账号设置了才覆盖（留空 = 系统值）
+    void applyPageIdentity(wc, this.identityFor(a, ses), this.pageOptsFor(a))
+      .catch(() => false)
+      .then(() => {
+        if (!live(wc)) return
+        return wc.loadURL(startUrl)
+      })
+      .catch((e: unknown) => {
+        // ERR_ABORTED 常见于登录页立即重定向，不算失败
+        if (!/ERR_ABORTED|\(-3\)/.test(String(e))) console.warn(`[accounts ${a.id}] 加载失败`, String(e))
+      })
     return m
   }
 
@@ -1121,6 +1499,15 @@ export class AccountHost implements IAccountHost {
       const ses = electronSession.fromPartition(partition)
       installGoogleOAuthHeaderGuard(ses)
       attachGoogleOAuthWebContentsGuard(child.webContents, ses)
+      const acct = this.storedOne(m.id)
+      if (acct) {
+        try {
+          child.webContents.setWebRTCIPHandlingPolicy(webrtcPolicyFor(!!acct.proxy))
+        } catch {
+          /* ignore */
+        }
+        void applyPageIdentity(child.webContents, this.identityFor(acct, ses), this.pageOptsFor(acct)).catch(() => false)
+      }
       this.installPopupHandler(child.webContents, partition, m)
       this.installProxyAuth(child.webContents, m.id)
       child.webContents.on('will-navigate', (event, url) => {
@@ -1233,7 +1620,7 @@ export class AccountHost implements IAccountHost {
         })
         .catch(() => undefined)
     }
-    wc.executeJavaScript(IDLE_PAUSE_JS, false).catch(() => undefined)
+    wc.executeJavaScriptInIsolatedWorld(IDLE_WORLD_ID, [{ code: IDLE_PAUSE_JS }], false).catch(() => undefined)
   }
 
   private leaveIdle(m: Managed): void {
@@ -1263,7 +1650,7 @@ export class AccountHost implements IAccountHost {
       m.idleCss = undefined
       void wc.removeInsertedCSS(key).catch(() => undefined)
     }
-    wc.executeJavaScript(IDLE_RESUME_JS, false).catch(() => undefined)
+    wc.executeJavaScriptInIsolatedWorld(IDLE_WORLD_ID, [{ code: IDLE_RESUME_JS }], false).catch(() => undefined)
   }
 
   /**
@@ -1365,6 +1752,7 @@ export class AccountHost implements IAccountHost {
       const wc = live(m?.wc)
       const a = this.storedOne(id)
       if (!m || !wc || !a || m.crashed) return
+      this.loginCheckedAt.set(id, Date.now())
       const url = wc.getURL()
       const platform = a.platform
       const rule = AUTH_COOKIE_RULES[platform]

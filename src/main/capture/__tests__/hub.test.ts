@@ -130,3 +130,105 @@ describe('收尾兜底（纯函数）', () => {
     expect(blocks[1]!.kind === 'tool' && (blocks[1] as { status?: string }).status).toBe('done')
   })
 })
+
+describe('CaptureHub 可信输入', () => {
+  function fakeWc(attached = true) {
+    const cdp: { method: string; params: Record<string, unknown> }[] = []
+    const inserted: string[] = []
+    const events: unknown[] = []
+    let focusCalls = 0
+    const wc = {
+      isDestroyed: () => false,
+      focus: () => {
+        focusCalls++
+      },
+      insertText: async (t: string) => {
+        inserted.push(t)
+      },
+      sendInputEvent: (e: unknown) => events.push(e),
+      debugger: {
+        isAttached: () => attached,
+        sendCommand: async (method: string, params: Record<string, unknown> = {}) => {
+          cdp.push({ method, params })
+          return {}
+        }
+      }
+    }
+    return { wc, cdp, inserted, events, focusCalls: () => focusCalls }
+  }
+
+  function setupInput(attached = true) {
+    let upCb: ((id: string, m: CapUp) => void) | null = null
+    const down: { id: string; msg: CapDown }[] = []
+    const f = fakeWc(attached)
+    const accounts = {
+      onUp: (cb: (id: string, m: CapUp) => void) => {
+        upCb = cb
+        return () => undefined
+      },
+      sendDown: (id: string, msg: CapDown) => down.push({ id, msg }),
+      session: () => null,
+      webContents: () => f.wc
+    } as unknown as IAccountHost
+    const listener = { getMessage: () => undefined, onDeltas: () => undefined, onTurnStart: () => undefined, onTurnEnd: () => undefined, onTurnFinal: () => undefined, onSignal: () => undefined } as CaptureListener
+    const hub = new CaptureHub({ accounts, assets: {} as IAssetStore }, listener)
+    hub.start()
+    return { send: (m: CapUp) => upCb!('acc1', m), down, ...f }
+  }
+
+  const waitReply = async (down: { msg: CapDown }[], n = 1): Promise<void> => {
+    for (let i = 0; i < 400 && down.filter((d) => d.msg.type === 'host_reply').length < n; i++) await tick(10)
+  }
+
+  it('多行文字：行间可信 Shift+Enter，insertText 不含换行（中文按 1–3 字上屏），不调 webContents.focus', async () => {
+    const s = setupInput(true)
+    s.send({ type: 'input_request', reqId: 'r1', action: 'type_text', text: '第一行\n第二行' })
+    await waitReply(s.down)
+    expect(s.down.at(-1)!.msg).toMatchObject({ type: 'host_reply', reqId: 'r1', ok: true })
+    expect(s.inserted.join('')).toBe('第一行第二行')
+    expect(s.inserted.every((t) => !t.includes('\n') && Array.from(t).length <= 3)).toBe(true)
+    expect(s.focusCalls()).toBe(0)
+    const keys = s.cdp.filter((c) => c.method === 'Input.dispatchKeyEvent')
+    expect(keys.map((k) => k.params.type)).toEqual(['keyDown', 'keyUp'])
+    expect(keys[0]!.params).toMatchObject({ key: 'Enter', modifiers: 8 })
+    expect(s.cdp[0]).toEqual({ method: 'Emulation.setFocusEmulationEnabled', params: { enabled: true } })
+  })
+
+  it('insert_text 遇换行同样按行插入', async () => {
+    const s = setupInput(true)
+    s.send({ type: 'input_request', reqId: 'r2', action: 'insert_text', text: 'a\n\nb' })
+    await waitReply(s.down)
+    expect(s.inserted).toEqual(['a', 'b'])
+    expect(s.cdp.filter((c) => c.method === 'Input.dispatchKeyEvent' && c.params.type === 'keyDown').length).toBe(2)
+  })
+
+  it('无调试协议：按键退回 sendInputEvent 带 shift 修饰，仍不调 focus', async () => {
+    const s = setupInput(false)
+    s.send({ type: 'input_request', reqId: 'r3', action: 'type_text', text: 'x\ny' })
+    await waitReply(s.down)
+    expect(s.inserted).toEqual(['x', 'y'])
+    expect(s.focusCalls()).toBe(0)
+    expect(s.events).toEqual([
+      { type: 'keyDown', keyCode: 'Return', modifiers: ['shift'] },
+      { type: 'char', keyCode: '\r', modifiers: ['shift'] },
+      { type: 'keyUp', keyCode: 'Return', modifiers: ['shift'] }
+    ])
+  })
+
+  it('页面报告 hidden：不开焦点仿真（不制造「hidden + 有焦点」）', async () => {
+    const s = setupInput(true)
+    s.send({ type: 'input_request', reqId: 'r5', action: 'key', key: 'Enter', hidden: true })
+    await waitReply(s.down)
+    expect(s.cdp.some((c) => c.method === 'Emulation.setFocusEmulationEnabled')).toBe(false)
+    expect(s.cdp.some((c) => c.method === 'Input.dispatchKeyEvent')).toBe(true)
+  })
+
+  it('回车发送走 CDP 无修饰', async () => {
+    const s = setupInput(true)
+    s.send({ type: 'input_request', reqId: 'r4', action: 'key', key: 'Enter' })
+    await waitReply(s.down)
+    expect(s.focusCalls()).toBe(0)
+    const keys = s.cdp.filter((c) => c.method === 'Input.dispatchKeyEvent')
+    expect(keys[0]!.params).toMatchObject({ type: 'keyDown', key: 'Enter', modifiers: 0 })
+  })
+})

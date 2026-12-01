@@ -25,15 +25,16 @@ describe('任务码行文（新）', () => {
     expect(isPlaceholderCode('本轮6位码')).toBe(true)
     expect(isPlaceholderCode('7S592Q')).toBe(false)
   })
-  it('前言：说明里给示例码，示例代码块首行是占位符；示例本身无码时仍可解析', () => {
-    const p = buildCollabPreamble(AGENTS)
-    expect(p).toContain(`就写 #${EXAMPLE_TASK_CODE}`)
-    expect(p).toContain('不要写『任务码』这几个字')
-    expect(p).toContain('```lizhi-task\n#本轮6位码\n')
-    expect(p).toContain('【荔枝 · 任务码 XXXXXX · 必须派单：lizhi-task 代码块第一行写 #XXXXXX】')
-    expect(p).toContain('【荔枝 · 任务码 XXXXXX · 如需派单：lizhi-task 代码块第一行写 #XXXXXX】')
-    expect(p).toContain('涉及用户电脑上的文件、项目、程序、系统状态或其他机器时，不能凭名字猜测或编造内容，必须派单')
-    for (const c of ['本机路径', '本地文件引用', '改本地文件', '保存到本地', '分析本地项目', '改本地项目', '执行命令', '跨机操作', '本机状态与运维', '本机程序与账号']) expect(p).toContain(c)
+  it('前言（FIXPLAN #37）：≤400 字、中性措辞、说明任务码与必填字段；三种措辞变体', () => {
+    const outs = [0, 0.5, 0.99].map((r) => buildCollabPreamble(AGENTS, undefined, undefined, () => r))
+    expect(new Set(outs).size).toBe(3)
+    for (const p of outs) {
+      expect(p.length).toBeLessThanOrEqual(400)
+      expect(p).toContain('lizhi-task')
+      expect(p).toContain('6 位码')
+      expect(p).toMatch(/title、goal/)
+      for (const bad of ['严格遵守', '协议结束', '以下是用户消息', '无需复述', 'rm -rf', 'sudo', '私钥', '密码', 'Token']) expect(p).not.toContain(bad)
+    }
   })
   it('提示文案能取回本轮码', () => {
     const t = placeholderNotice('7S592Q', 2)

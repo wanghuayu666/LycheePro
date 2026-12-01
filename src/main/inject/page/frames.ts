@@ -14,6 +14,7 @@
 import type { CapUp } from '@shared/capture'
 import type { LzBlock } from '@shared/types'
 import { log, up } from './bridge'
+import { stealth } from './stealth'
 import { chunkString, decodeFrameBody, extractFrameDoc, hashStr, isSandboxFrameUrl, looksLikeHtml, parseFrameIds } from './frameUtils'
 
 export { APP_FRAME_HOSTS } from './frameUtils'
@@ -179,6 +180,7 @@ function proxyFor(raw: Window, frame: HTMLIFrameElement): Window {
     }
     return (raw.postMessage as (...a: unknown[]) => void).apply(raw, args)
   }
+  stealth().mask(post, 'postMessage')
   const p = new Proxy(raw, {
     get(t, prop) {
       if (prop === 'postMessage') return post
@@ -216,86 +218,56 @@ export function installAppFrameCapture(o: AppFrameOptions): void {
   if (opts) return
   opts = o
   const proto = HTMLIFrameElement.prototype
+  // 所有改写都走 stealth：Proxy 包原生 getter / setter，toString 原生外观、描述符不变
+  const st = stealth()
   // 1) contentWindow → 代理
-  const cw = Object.getOwnPropertyDescriptor(proto, 'contentWindow')
-  if (cw?.get && o.hosts.length) {
-    const orig = cw.get
-    Object.defineProperty(proto, 'contentWindow', {
-      configurable: true,
-      enumerable: cw.enumerable ?? true,
-      get(this: HTMLIFrameElement) {
-        const raw = orig.call(this) as Window | null
-        if (!raw) return raw
-        try {
-          if (rawToProxy.has(raw)) return proxyFor(raw, this)
-          if (isSandboxFrameUrl(frameUrlOf(this), o.hosts)) {
-            if (handedRaw.has(raw)) {
-              if (!warnedRaw.has(raw)) {
-                warnedRaw.add(raw)
-                log('warn', '[组件] 沙盒 iframe 在设置地址前已被页面取走 contentWindow，无法捕获这一个组件的文档')
-              }
-              return raw
+  if (o.hosts.length) {
+    st.hookGetter(proto, 'contentWindow', (origGet, self) => {
+      const raw = origGet() as Window | null
+      if (!raw || !(self instanceof HTMLIFrameElement)) return raw
+      try {
+        if (rawToProxy.has(raw)) return proxyFor(raw, self)
+        if (isSandboxFrameUrl(frameUrlOf(self), o.hosts)) {
+          if (handedRaw.has(raw)) {
+            if (!warnedRaw.has(raw)) {
+              warnedRaw.add(raw)
+              log('warn', '[组件] 沙盒 iframe 在设置地址前已被页面取走 contentWindow，无法捕获这一个组件的文档')
             }
-            return proxyFor(raw, this)
+            return raw
           }
-          handedRaw.add(raw)
-        } catch {
-          /* ignore */
+          return proxyFor(raw, self)
         }
-        return raw
+        handedRaw.add(raw)
+      } catch {
+        /* ignore */
       }
+      return raw
     })
     // 2) MessageEvent.source：iframe 发回来的消息，source 换成同一个代理
-    const sd = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'source')
-    if (sd?.get) {
-      const origSrc = sd.get
-      Object.defineProperty(MessageEvent.prototype, 'source', {
-        configurable: true,
-        enumerable: sd.enumerable ?? true,
-        get(this: MessageEvent) {
-          const s = origSrc.call(this) as object | null
-          return (s && rawToProxy.get(s)) || s
-        }
-      })
-    }
+    st.hookGetter(MessageEvent.prototype, 'source', (origGet) => {
+      const s = origGet() as object | null
+      return (s && rawToProxy.get(s)) || s
+    })
   }
   // 3) srcdoc 赋值
-  const sdoc = Object.getOwnPropertyDescriptor(proto, 'srcdoc')
-  if (sdoc?.set && sdoc.get) {
-    const set = sdoc.set
-    Object.defineProperty(proto, 'srcdoc', {
-      configurable: true,
-      enumerable: sdoc.enumerable ?? true,
-      get: sdoc.get,
-      set(this: HTMLIFrameElement, v: string) {
-        set.call(this, v)
-        try {
-          if (typeof v === 'string' && v.trim()) void report(this, v, 'srcdoc', true)
-        } catch {
-          /* ignore */
-        }
-      }
-    })
-  }
+  st.hookSetter(proto, 'srcdoc', (set, self, v) => {
+    set(v)
+    try {
+      if (self instanceof HTMLIFrameElement && typeof v === 'string' && v.trim()) void report(self, v, 'srcdoc', true)
+    } catch {
+      /* ignore */
+    }
+  })
   // 4) src = data:text/html / blob:
-  const ssrc = Object.getOwnPropertyDescriptor(proto, 'src')
-  if (ssrc?.set && ssrc.get) {
-    const set = ssrc.set
-    Object.defineProperty(proto, 'src', {
-      configurable: true,
-      enumerable: ssrc.enumerable ?? true,
-      get: ssrc.get,
-      set(this: HTMLIFrameElement, v: string) {
-        set.call(this, v)
-        try {
-          const s = String(v ?? '')
-          if (/^data:text\/html/i.test(s) || s.startsWith('blob:')) void captureUrlDoc(this, s)
-        } catch {
-          /* ignore */
-        }
-      }
-    })
-  }
+  st.hookSetter(proto, 'src', (set, self, v) => {
+    set(v)
+    try {
+      const s = String(v ?? '')
+      if (self instanceof HTMLIFrameElement && (/^data:text\/html/i.test(s) || s.startsWith('blob:'))) void captureUrlDoc(self, s)
+    } catch {
+      /* ignore */
+    }
+  })
 }
 
 async function captureUrlDoc(frame: HTMLIFrameElement, url: string): Promise<void> {

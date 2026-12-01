@@ -26,21 +26,46 @@ export interface ViewBounds {
 
 export type AccountNavAction = 'back' | 'forward' | 'reload' | 'home' | 'url'
 
+/** 添加账号时的网络身份（都选填；空 = 直连 / 系统时区 / 系统语言） */
+export interface AccountNetInput {
+  proxy?: string | null
+  timezone?: string | null
+  locale?: string | null
+}
+
+/** 出口检测结果：国家、时区、建议语言（不含 IP 地址本身） */
+export interface ExitGeoInfo {
+  country: string
+  timezone: string
+  locale: string
+  city?: string
+}
+
 export interface LizhiApi {
   accounts: {
     list(): Promise<AccountInfo[]>
-    add(platform: Platform, label?: string): Promise<AccountInfo>
+    /** 添加账号；net 给了就在首次加载登录页前套上代理与时区 / 语言。填了代理会先做连通检测，不通或无效则不创建并抛错 */
+    add(platform: Platform, label?: string, net?: AccountNetInput): Promise<AccountInfo>
     remove(id: string): Promise<void>
     setEnabled(id: string, enabled: boolean): Promise<void>
     rename(id: string, label: string): Promise<void>
     reload(id: string): Promise<void>
     /** 在主窗口指定区域显示该账号的原网页（登录 / 查看原网页）；bounds 为 null 时隐藏 */
     show(id: string, bounds: ViewBounds | null): Promise<void>
-    setProxy(id: string, proxy: string | null): Promise<void>
+    /** 代理（null = 直连）；extra 给了就同时设置出口时区 / 语言（null / 空串 = 系统值），不给则不变 */
+    setProxy(id: string, proxy: string | null, extra?: { timezone?: string | null; locale?: string | null }): Promise<void>
+    /** 检测出口（经该账号的代理；proxy 给了就先用它）：国家、时区、建议语言 */
+    detectExit(id: string, proxy?: string | null): Promise<ExitGeoInfo>
+    /** 检测出口（不需要账号）：经临时分区与给定代理（null / 空 = 直连）请求 IP 归属接口，不带任何账号 cookie */
+    detectExitFor(proxy: string | null): Promise<ExitGeoInfo>
     /** 原网页导航：后退 / 前进 / 刷新 / 回首页 / 打开本平台指定地址 */
     nav(id: string, action: AccountNavAction, url?: string): Promise<void>
     /** 用户意图预热（输入框 @ 选中 / 侧栏选中）：冷账号提前打开网页，主进程按账号去抖 300ms */
     prewarm(id: string): Promise<void>
+    /** 风控后用户手动恢复：重新参与自动使用（轮询 / 广播 / 派单）；hold 锁一并解除。已停用（封号 / 禁言）的账号要先手动启用 */
+    resumeAuto(id: string): Promise<void>
+    /** 横幅「知道了」：只是不再弹横幅，锁与停用状态不变 */
+    ackRisk(id: string): Promise<void>
   }
   agents: {
     list(): Promise<AgentConfig[]>

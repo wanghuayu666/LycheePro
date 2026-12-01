@@ -160,7 +160,7 @@ describe('纯函数', () => {
     expect(planNoDispatch({ ...base, nudgeReply: 'confirm' })).toMatchObject({ kind: 'must_failed', why: expect.stringContaining('你已确认') })
     expect(planNoDispatch({ ...base, must: false, asked: true })).toEqual({ kind: 'ask' })
     expect(planNoDispatch({ ...base, must: false })).toEqual({ kind: 'none' })
-    expect(nudgeText('本机路径')).toBe('用户已明确要求交给执行 Agent 处理（判定：本机路径）。不要再询问用户，直接输出 lizhi-task 任务单。')
+    expect(nudgeText('本机路径')).toBe('补充：这件事需要在用户电脑上执行（本机路径），请直接给出 lizhi-task 代码块。')
   })
 })
 
@@ -287,7 +287,7 @@ describe('由你判断档：AI 反问 → 派单确认卡', () => {
     const r = await e.svc.cardAction(m.id, card.id, 'confirm')
     expect(r).toEqual({ ok: true, text: '已发送，等待 AI 输出任务单' })
     expect(e.sent[0]).toMatchObject({ conversationId: 'c1', accountId: 'acc-1', allowTasks: true, nudge: { of: m.id, kind: 'confirm' } })
-    expect(e.sent[0].text).toBe('用户确认交给执行 Agent，请直接输出 lizhi-task 任务单。')
+    expect(e.sent[0].text).toBe('用户确认交给执行助手，请给出 lizhi-task 代码块。')
     await until(() => e.svc.list('c1').length === 1)
     expect(e.svc.list('c1')[0]!.round).toBe(1)
     expect((await e.svc.cardAction(m.id, card.id, 'confirm')).ok).toBe(false)

@@ -6,6 +6,8 @@
  *   - 冷却已过的账号视为可用
  *   - 档位（FIXPLAN #34）：轮询时 热 > 暖 > 冷，同档内按原有轮询顺序；先在醒着（热 / 暖）的账号里轮，
  *     醒着的都轮过（只剩上一次那个）时继续用它，仍没有才唤醒冷账号
+ *   - 自动使用（FIXPLAN #37 P1-7）：退出自动使用的账号（autoOff：出过风控信号 / 高风险平台默认）不参与轮询、广播、
+ *     替补与会话沿用；只有用户在输入框明确指定它（且来源是用户）时才用
  */
 import { ALL_GROUP, allAccountsOrdered, groupAccounts, pickRound, sanitizeGroups } from '../../shared/groups'
 import type { AccountGroup, AccountInfo, Platform, SendRequest } from '@shared/types'
@@ -30,6 +32,17 @@ export function availability(a: AccountInfo, now = Date.now()): { ok: boolean; r
   return { ok: true }
 }
 
+/** 账号是否可被「自动」选中（轮询 / 广播 / 替补 / 内部发送） */
+export function autoUsable(a: Pick<AccountInfo, 'autoOff'>): boolean {
+  return !a.autoOff
+}
+
+export function autoOffReason(a: Pick<AccountInfo, 'autoOff' | 'risk'>): string {
+  if (a.autoOff === 'risk') return `已退出自动使用（${a.risk?.reason ?? '出现过风控信号'}），需在侧栏点「恢复自动使用」`
+  if (a.autoOff === 'level') return '高风险平台默认不参与自动使用（可在侧栏点「恢复自动使用」放开）'
+  return ''
+}
+
 export interface RouteInput {
   accounts: AccountInfo[]
   req: Pick<SendRequest, 'text' | 'options' | 'route' | 'strict'>
@@ -47,6 +60,8 @@ export interface RouteInput {
   groupLast?: Record<string, string>
   /** 本会话回复过的账号（新的在前）：按会话轮询时沿用 */
   recent?: string[]
+  /** 自动来源（不是用户在输入框明确指定账号）：指定账号也必须可自动使用 */
+  autoSource?: boolean
 }
 
 export interface RoutePick {
@@ -84,9 +99,10 @@ export function pickAccount(inp: RouteInput): RoutePick {
   const now = inp.now ?? Date.now()
   const ex = inp.exclude ?? new Set<string>()
   const byId = new Map(inp.accounts.map((a) => [a.id, a]))
+  // 自动挑选一律跳过退出自动使用的账号
   const ok = (id: string): boolean => {
     const a = byId.get(id)
-    return !!a && !ex.has(id) && availability(a, now).ok
+    return !!a && !ex.has(id) && availability(a, now).ok && autoUsable(a)
   }
   const groups = sanitizeGroups(inp.groups ?? [])
   if (inp.req.route.kind === 'group') {
@@ -106,12 +122,17 @@ export function pickAccount(inp: RouteInput): RoutePick {
       if (inp.req.strict) throw new Error('指定的账号不存在')
     } else {
       const av = availability(a, now)
-      if (av.ok && !ex.has(a.id)) return { account: a }
-      if (inp.req.strict) throw new Error(`指定账号不可用：${ex.has(a.id) ? '本次发送已失败' : av.reason}`)
+      const autoBlocked = !!inp.autoSource && !autoUsable(a)
+      if (av.ok && !ex.has(a.id) && !autoBlocked) return { account: a }
+      if (inp.req.strict) throw new Error(`指定账号不可用：${ex.has(a.id) ? '本次发送已失败' : autoBlocked ? autoOffReason(a) : av.reason}`)
       preferPlatform = a.platform
     }
   }
-  if (!inp.accounts.some((a) => ok(a.id))) throw new Error('没有可用的网页 AI 账号（请在左侧添加账号并登录）')
+  if (!inp.accounts.some((a) => ok(a.id))) {
+    const off = inp.accounts.filter((a) => availability(a, now).ok && !autoUsable(a))
+    if (off.length) throw new Error(`没有可自动使用的网页 AI 账号（${off.map((a) => `${a.label}：${autoOffReason(a)}`).join('；')}）；可在输入框直接指定账号发送`)
+    throw new Error('没有可用的网页 AI 账号（请在左侧添加账号并登录）')
+  }
   if (!preferPlatform) {
     // 自动轮询：全部账号按平台顺序轮流；要画图时只在能生图的平台里轮
     let members = allAccountsOrdered(groups, inp.accounts).map((a) => a.id)

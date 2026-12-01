@@ -19,12 +19,12 @@ describe('标签名', () => {
   })
   it('自动取邮箱前缀前 8 位；未登录；重名加序号；自定义优先', () => {
     const out = displayLabels([
-      a('x', { identity: 'mauve-goon-basics@duck.com' }),
-      a('y', { identity: 'mauve-goon-other@x.com', createdAt: 2 }),
+      a('x', { identity: 'alice-example-a@example.com' }),
+      a('y', { identity: 'alice-example-b@example.com', createdAt: 2 }),
       a('z', { createdAt: 3 }),
       a('w', { label: '主力号码超过六个字', createdAt: 4 }),
-      a('v', { identity: 'tag@duck.com', platform: 'claude', label: 'Claude', createdAt: 5 })
+      a('v', { identity: 'tag@example.com', platform: 'claude', label: 'Claude', createdAt: 5 })
     ])
-    expect(out).toEqual({ x: 'mauve-go', y: 'mauve--2', z: '未登录', w: '主力号码超过', v: 'tag' })
+    expect(out).toEqual({ x: 'alice-ex', y: 'alice--2', z: '未登录', w: '主力号码超过', v: 'tag' })
   })
 })

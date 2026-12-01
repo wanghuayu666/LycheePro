@@ -4,9 +4,19 @@
  * 其它域名（如 Cloudflare Turnstile）完全不受影响。
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { release as osRelease, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import type { Session, WebContents } from 'electron'
+import {
+  buildChromeClientHints,
+  normalizeChromeVersion,
+  resolvePlatformHint,
+  rewriteIdentityHeaders,
+  installSessionIdentity,
+  sessionIdentityOf,
+  type ChromeClientHints,
+  type PlatformHint
+} from './browserIdentity'
 
 export const GOOGLE_OAUTH_URL_PATTERNS = [
   '*://*.google.com/*',
@@ -20,82 +30,13 @@ export const GOOGLE_OAUTH_URL_PATTERNS = [
 
 export const GOOGLE_OAUTH_PRELOAD_ID = 'lizhi-google-oauth-ua-guard-v1'
 const PRELOAD_FILENAME = 'google-oauth-ua-preload-v1.cjs'
-const DEFAULT_CHROME_VERSION = '136.0.0.0'
 
 const guardedSessions = new WeakSet<object>()
 const guardedWebContents = new WeakSet<object>()
 
-export interface GooglePlatformHint {
-  header: '"Windows"' | '"macOS"' | '"Linux"'
-  uaDataPlatform: 'Windows' | 'macOS' | 'Linux'
-  uaOsSegment: string
-  platformVersion: string
-  architecture: 'x86' | 'arm'
-  bitness: '32' | '64'
-  oscpu: string
-}
-
-function resolvePlatformVersion(platform: NodeJS.Platform, releaseStr?: string): string {
-  const effectiveRelease = releaseStr ?? (platform === process.platform ? osRelease() : '')
-  if (platform === 'win32') {
-    const match = /^10\.0\.(\d+)/.exec(effectiveRelease)
-    if (match) {
-      const build = Number(match[1])
-      return build >= 22000 ? '15.0.0' : '10.0.0'
-    }
-    return '15.0.0'
-  }
-  if (platform === 'darwin') {
-    const major = Number(effectiveRelease.split('.')[0])
-    if (Number.isFinite(major) && major >= 20) {
-      const macMajor = Math.max(14, major - 9)
-      return `${macMajor}.0.0`
-    }
-    return '15.0.0'
-  }
-  return '6.8.0'
-}
-
-export function resolvePlatformHint(
-  platform: NodeJS.Platform = process.platform,
-  arch: string = process.arch,
-  releaseStr?: string
-): GooglePlatformHint {
-  const architecture: 'x86' | 'arm' = arch === 'arm64' ? 'arm' : 'x86'
-  const bitness: '32' | '64' = arch === 'ia32' || arch === 'arm' ? '32' : '64'
-  const platformVersion = resolvePlatformVersion(platform, releaseStr)
-  if (platform === 'win32') {
-    return {
-      header: '"Windows"',
-      uaDataPlatform: 'Windows',
-      uaOsSegment: 'Windows NT 10.0; Win64; x64',
-      platformVersion,
-      architecture,
-      bitness,
-      oscpu: 'Windows NT 10.0; Win64; x64'
-    }
-  }
-  if (platform === 'darwin') {
-    return {
-      header: '"macOS"',
-      uaDataPlatform: 'macOS',
-      uaOsSegment: 'Macintosh; Intel Mac OS X 10_15_7',
-      platformVersion,
-      architecture,
-      bitness,
-      oscpu: 'Intel Mac OS X 10.15'
-    }
-  }
-  return {
-    header: '"Linux"',
-    uaDataPlatform: 'Linux',
-    uaOsSegment: 'X11; Linux x86_64',
-    platformVersion,
-    architecture,
-    bitness,
-    oscpu: 'Linux x86_64'
-  }
-}
+/** 平台提示：通用实现见 browserIdentity.ts（此处保留旧名以兼容） */
+export type GooglePlatformHint = PlatformHint
+export { resolvePlatformHint }
 
 const GOOGLE_SIGN_IN_HOST = /^(?:[\w-]+\.)*(?:accounts\.(?:google|youtube)\.com|(?:myaccount|gds|consent)\.google\.com|oauth2\.googleapis\.com)$/i
 const GOOGLE_SIGN_IN_PATH = /^\/(?:o\/oauth2|v3\/signin|signin|ServiceLogin|AccountChooser)(?:\/|$)/i
@@ -125,10 +66,6 @@ export function inferPlatformFromUa(
   return fallbackPlatform
 }
 
-function normalizeChromeVersion(chromeVersion = process.versions?.chrome): string {
-  return chromeVersion && /^\d+(\.\d+)*$/.test(chromeVersion) ? chromeVersion : DEFAULT_CHROME_VERSION
-}
-
 export function cleanChromeUserAgentForGoogle(
   rawUa: string,
   chromeVersion = process.versions?.chrome,
@@ -145,140 +82,27 @@ export function cleanChromeUserAgentForGoogle(
   return `Mozilla/5.0 (${uaOsSegment}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${ver} Safari/537.36`
 }
 
-export interface ChromeClientHints {
-  major: string
-  full: string
-  secChUa: string
-  secChUaFullVersion: string
-  secChUaFullVersionList: string
-  secChUaPlatform: '"Windows"' | '"macOS"' | '"Linux"'
-  secChUaPlatformVersion: string
-  secChUaArch: '"x86"' | '"arm"'
-  secChUaBitness: '"32"' | '"64"'
-  secChUaModel: '""'
-  secChUaWow64: '?0'
-  secChUaFormFactors: '"Desktop"'
-  uaDataPlatform: 'Windows' | 'macOS' | 'Linux'
-  platformVersion: string
-  architecture: 'x86' | 'arm'
-  bitness: '32' | '64'
-  oscpu: string
-  brands: Array<{ brand: string; version: string }>
-  fullVersionList: Array<{ brand: string; version: string }>
-}
+export type { ChromeClientHints }
+export { buildChromeClientHints }
 
-export function buildChromeClientHints(
-  chromeVersion = process.versions?.chrome,
-  platform: NodeJS.Platform = process.platform,
-  arch: string = process.arch
-): ChromeClientHints {
-  const full = normalizeChromeVersion(chromeVersion)
-  const major = full.split('.')[0] || '136'
-  const { header, uaDataPlatform, platformVersion, architecture, bitness, oscpu } =
-    resolvePlatformHint(platform, arch)
-  return {
-    major,
-    full,
-    secChUa: `"Chromium";v="${major}", "Google Chrome";v="${major}", "Not-A.Brand";v="99"`,
-    secChUaFullVersion: `"${full}"`,
-    secChUaFullVersionList: `"Chromium";v="${full}", "Google Chrome";v="${full}", "Not-A.Brand";v="99.0.0.0"`,
-    secChUaPlatform: header,
-    secChUaPlatformVersion: `"${platformVersion}"`,
-    secChUaArch: `"${architecture}"`,
-    secChUaBitness: `"${bitness}"`,
-    secChUaModel: '""',
-    secChUaWow64: '?0',
-    secChUaFormFactors: '"Desktop"',
-    uaDataPlatform,
-    platformVersion,
-    architecture,
-    bitness,
-    oscpu,
-    brands: [
-      { brand: 'Chromium', version: major },
-      { brand: 'Google Chrome', version: major },
-      { brand: 'Not-A.Brand', version: '99' }
-    ],
-    fullVersionList: [
-      { brand: 'Chromium', version: full },
-      { brand: 'Google Chrome', version: full },
-      { brand: 'Not-A.Brand', version: '99.0.0.0' }
-    ]
-  }
-}
-
+/** Google 域名请求头：UA 清洗 + Client Hints 与 UA 一致（缺失的低熵头补齐）。通用改写见 browserIdentity.rewriteIdentityHeaders */
 export function sanitizeGoogleRequestHeaders(
   requestHeaders: Record<string, string>,
   chromeVersion = process.versions?.chrome,
   platform: NodeJS.Platform = process.platform,
   opts?: { arch?: string }
 ): Record<string, string> {
-  const next = { ...requestHeaders }
-
-  let existingUaKey: string | undefined
-  for (const key of Object.keys(next)) {
+  let existingUa = ''
+  for (const key of Object.keys(requestHeaders)) {
     if (key.toLowerCase() === 'user-agent') {
-      existingUaKey = key
+      existingUa = requestHeaders[key] ?? ''
       break
     }
   }
-  const cleanedUa = cleanChromeUserAgentForGoogle(
-    existingUaKey ? (next[existingUaKey] ?? '') : '',
-    chromeVersion,
-    platform
-  )
+  const cleanedUa = cleanChromeUserAgentForGoogle(existingUa, chromeVersion, platform)
   const effectivePlatform = inferPlatformFromUa(cleanedUa, platform)
   const hints = buildChromeClientHints(chromeVersion, effectivePlatform, opts?.arch)
-
-  let sawUaKey = false
-  let sawSecChUa = false
-  let sawMobile = false
-  let sawPlatform = false
-  for (const key of Object.keys(next)) {
-    const lower = key.toLowerCase()
-    if (lower === 'user-agent') {
-      next[key] = cleanedUa
-      sawUaKey = true
-    } else if (lower === 'sec-ch-ua') {
-      next[key] = hints.secChUa
-      sawSecChUa = true
-    } else if (lower === 'sec-ch-ua-full-version') {
-      next[key] = hints.secChUaFullVersion
-    } else if (lower === 'sec-ch-ua-full-version-list') {
-      next[key] = hints.secChUaFullVersionList
-    } else if (lower === 'sec-ch-ua-platform') {
-      next[key] = hints.secChUaPlatform
-      sawPlatform = true
-    } else if (lower === 'sec-ch-ua-platform-version') {
-      next[key] = hints.secChUaPlatformVersion
-    } else if (lower === 'sec-ch-ua-mobile') {
-      next[key] = '?0'
-      sawMobile = true
-    } else if (lower === 'sec-ch-ua-arch') {
-      next[key] = hints.secChUaArch
-    } else if (lower === 'sec-ch-ua-bitness') {
-      next[key] = hints.secChUaBitness
-    } else if (lower === 'sec-ch-ua-model') {
-      next[key] = hints.secChUaModel
-    } else if (lower === 'sec-ch-ua-wow64') {
-      next[key] = hints.secChUaWow64
-    } else if (lower === 'sec-ch-ua-form-factors') {
-      next[key] = hints.secChUaFormFactors
-    }
-  }
-  if (!sawUaKey) {
-    next['User-Agent'] = cleanedUa
-  }
-  if (!sawSecChUa) {
-    next['Sec-CH-UA'] = hints.secChUa
-  }
-  if (!sawMobile) {
-    next['Sec-CH-UA-Mobile'] = '?0'
-  }
-  if (!sawPlatform) {
-    next['Sec-CH-UA-Platform'] = hints.secChUaPlatform
-  }
-  return next
+  return rewriteIdentityHeaders(requestHeaders, hints, { userAgent: cleanedUa, addMissing: true })
 }
 
 /**
@@ -358,10 +182,13 @@ export function buildGoogleOAuthMainWorldPatchScript(
         var nativeStrings = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
         if (nativeStrings && FnCtor && FnCtor.prototype && typeof FnCtor.prototype.toString === 'function') {
           var origToString = FnCtor.prototype.toString;
-          var wrappedToString = function toString() {
-            if (nativeStrings.has(this)) return nativeStrings.get(this);
-            return origToString.call(this);
-          };
+          // Proxy 包原生 toString：name / length / 无 prototype / 不可 new 都与原生一致
+          var wrappedToString = new Proxy(origToString, {
+            apply: function(target, thisArg, args) {
+              if (nativeStrings.has(thisArg)) return nativeStrings.get(thisArg);
+              return Reflect.apply(target, thisArg, args);
+            }
+          });
           nativeStrings.set(wrappedToString, 'function toString() { [native code] }');
           try {
             Object.defineProperty(FnCtor.prototype, 'toString', {
@@ -725,6 +552,14 @@ export function buildGoogleOAuthMainWorldPatchScript(
         } catch (_) {}
 
         var origUaData = nav.userAgentData;
+        // 页面身份已由浏览器原生提供（CDP userAgentMetadata，含 Google Chrome 品牌）时不再改写 userAgentData
+        try {
+          var nb = origUaData && origUaData.brands;
+          if (nb && nb.some && nb.some(function(b) { return b && b.brand === 'Google Chrome'; })) {
+            installIframeGuard(nextParentMeta);
+            return;
+          }
+        } catch (_) {}
         var patchedUaData;
         try {
           var protoObj = origUaData && typeof origUaData === 'object' ? Object.getPrototypeOf(origUaData) : Object.prototype;
@@ -926,24 +761,21 @@ export function installGoogleOAuthHeaderGuard(
 ): void {
   if (!ses || typeof ses !== 'object') return
 
+  // 请求头：与所有域名共用一个 onBeforeSendHeaders（browserIdentity.installSessionIdentity，Electron 每个会话只保留一个监听）。
+  // 账号会话已由 AccountHost 装好身份时这里什么都不做；否则按默认身份装上（Google 域名补齐低熵头）
   if (!guardedSessions.has(ses)) {
+    guardedSessions.add(ses)
     const webRequest = (ses as Session & { webRequest?: Session['webRequest'] }).webRequest
-    if (webRequest && typeof webRequest.onBeforeSendHeaders === 'function') {
-      guardedSessions.add(ses)
-      webRequest.onBeforeSendHeaders(
-        {
-          urls: [...GOOGLE_OAUTH_URL_PATTERNS]
-        },
-        (details, callback) => {
-          callback({
-            requestHeaders: sanitizeGoogleRequestHeaders(
-              details.requestHeaders,
-              opts?.chromeVersion,
-              opts?.platform
-            )
-          })
-        }
-      )
+    if (webRequest && typeof webRequest.onBeforeSendHeaders === 'function' && !sessionIdentityOf(ses)) {
+      try {
+        const platform = opts?.platform ?? process.platform
+        installSessionIdentity(ses, {
+          userAgent: cleanChromeUserAgentForGoogle(ses.getUserAgent?.() ?? '', opts?.chromeVersion, platform),
+          hints: buildChromeClientHints(opts?.chromeVersion, platform)
+        })
+      } catch {
+        /* mock 会话 */
+      }
     }
   }
 

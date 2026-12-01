@@ -23,7 +23,7 @@ export function up(msg: CapUp): void {
 }
 
 export function log(level: 'info' | 'warn' | 'error', text: string): void {
-  up({ type: 'log', level, text: `[lizhi] ${text}`.slice(0, 2000) })
+  up({ type: 'log', level, text: `[page] ${text}`.slice(0, 2000) })
 }
 
 type DownHandler = (msg: CapDown) => void
@@ -32,18 +32,29 @@ export function onDown(h: DownHandler): void {
   handlers.push(h)
 }
 
-window.addEventListener('message', (ev) => {
-  if (ev.source !== window) return
-  const d = ev.data as { source?: string; msg?: CapDown } | null
-  if (!d || d.source !== CAP_SOURCE_HOST || !d.msg || typeof d.msg !== 'object') return
+// 捕获阶段、最先注册（document-start）：认出荔枝的下行消息后立即 stopImmediatePropagation，页面自己的 message 监听永远收不到。
+// 上行消息由 worker preload（isolated world，比本脚本更早注册）同样拦截。
+window.addEventListener(
+  'message',
+  (ev) => {
+    if (ev.source !== window) return
+    const d = ev.data as { source?: string; msg?: CapDown } | null
+    if (!d || d.source !== CAP_SOURCE_HOST || !d.msg || typeof d.msg !== 'object') return
+    ev.stopImmediatePropagation()
+    dispatchDown(d.msg)
+  },
+  true
+)
+
+function dispatchDown(msg: CapDown): void {
   for (const h of handlers) {
     try {
-      h(d.msg)
+      h(msg)
     } catch (e) {
       log('error', `down handler: ${String((e as Error)?.message || e)}`)
     }
   }
-})
+}
 
 /* ------------------------------------------------------------------ 主进程可信输入 */
 
@@ -59,7 +70,9 @@ onDown((m) => {
 
 let hostSeq = 0
 /** 请主进程用 webContents.insertText / sendInputEvent 操作页面（isTrusted 输入） */
-export function hostInput(req: { action: 'insert_text' | 'key' | 'click'; text?: string; key?: string; x?: number; y?: number }, timeoutMs = 4000): Promise<boolean> {
+export type HostInputReq = Omit<Extract<CapUp, { type: 'input_request' }>, 'type' | 'reqId' | 'hidden'>
+
+export function hostInput(req: HostInputReq, timeoutMs = 4000): Promise<boolean> {
   const reqId = `hi-${Date.now().toString(36)}-${++hostSeq}`
   return new Promise((resolve) => {
     const t = setTimeout(() => {
@@ -70,7 +83,7 @@ export function hostInput(req: { action: 'insert_text' | 'key' | 'click'; text?:
       clearTimeout(t)
       resolve(ok)
     })
-    up({ type: 'input_request', reqId, ...req })
+    up({ type: 'input_request', reqId, ...req, ...(document.visibilityState === 'hidden' ? { hidden: true } : {}) })
   })
 }
 

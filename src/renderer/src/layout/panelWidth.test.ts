@@ -12,39 +12,49 @@ import {
   type LayoutInput
 } from './panelWidth'
 
+// 布局计算用固定偏好 288 / 420（与默认值无关），默认值单独测
 const base: LayoutInput = {
   windowWidth: 1600,
-  sidebarWidth: SIDEBAR_WIDTH.default,
-  taskCenterWidth: TASK_CENTER_WIDTH.default,
+  sidebarWidth: 288,
+  taskCenterWidth: 420,
   sidebarCollapsed: false,
   taskCenterVisible: true,
   taskCenterOpen: true
 }
 
 describe('偏好宽度夹紧', () => {
-  it('侧栏：默认 288，范围 240–480，非法值回默认', () => {
+  it('默认：侧栏 305、任务中心 304', () => {
+    expect(SIDEBAR_WIDTH.default).toBe(305)
+    expect(TASK_CENTER_WIDTH.default).toBe(304)
+  })
+  it('侧栏：默认 305，范围 240–480，非法值回默认', () => {
     expect(clampSidebarWidth(300)).toBe(300)
     expect(clampSidebarWidth(100)).toBe(240)
     expect(clampSidebarWidth(999)).toBe(480)
-    expect(clampSidebarWidth(undefined)).toBe(288)
-    expect(clampSidebarWidth(Number.NaN)).toBe(288)
-    expect(clampSidebarWidth('300')).toBe(288)
+    expect(clampSidebarWidth(undefined)).toBe(305)
+    expect(clampSidebarWidth(Number.NaN)).toBe(305)
+    expect(clampSidebarWidth('300')).toBe(305)
     expect(clampSidebarWidth(300.6)).toBe(301)
   })
-  it('任务中心：300–min(720, 窗口 50%)，非法值回默认 420', () => {
+  it('任务中心：300–min(720, 窗口 50%)，非法值回默认 304', () => {
     expect(taskCenterMax(2000)).toBe(720)
     expect(taskCenterMax(1000)).toBe(500)
     expect(taskCenterMax(500)).toBe(300)
     expect(clampTaskCenterWidth(800, 2000)).toBe(720)
     expect(clampTaskCenterWidth(800, 1000)).toBe(500)
     expect(clampTaskCenterWidth(200, 2000)).toBe(300)
-    expect(clampTaskCenterWidth(undefined, 2000)).toBe(420)
-    expect(clampTaskCenterWidth(Infinity, 2000)).toBe(420)
+    expect(clampTaskCenterWidth(undefined, 2000)).toBe(304)
+    expect(clampTaskCenterWidth(Infinity, 2000)).toBe(304)
   })
 })
 
 describe('按窗口布局两栏', () => {
-  it('宽窗口：用默认宽度，主区充足', () => {
+  it('默认窗口 1412 + 默认宽度：305 / 304，主区 803', () => {
+    const r = layoutPanels({ ...base, windowWidth: 1412, sidebarWidth: SIDEBAR_WIDTH.default, taskCenterWidth: TASK_CENTER_WIDTH.default })
+    expect(r).toMatchObject({ sidebar: 305, taskCenter: 304 })
+    expect(1412 - r.sidebar - r.taskCenter).toBe(803)
+  })
+  it('宽窗口：用偏好宽度，主区充足', () => {
     const r = layoutPanels(base)
     expect(r).toMatchObject({ sidebar: 288, taskCenter: 420 })
     expect(r.sidebarRange).toEqual({ min: 240, max: 480 })
@@ -100,7 +110,7 @@ describe('按窗口布局两栏', () => {
     expect(r.taskCenter).toBe(0)
     expect(r.sidebar).toBe(480)
   })
-  it('窗口宽度非法时按 1440 处理', () => {
+  it('窗口宽度非法时按 1412 处理', () => {
     expect(layoutPanels({ ...base, windowWidth: 0 })).toMatchObject({ sidebar: 288, taskCenter: 420 })
   })
 })
