@@ -157,3 +157,7 @@ LIZHI_USER_DATA=/tmp/lizhi-dev npm run dev         # 用独立数据目录，不
 [MIT License](LICENSE) © 2026 wanghuayu666。欢迎通过 Issue 与 Pull Request 参与共建，贡献前请先读 [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md)。
 
 品牌图标来自 [LobeHub Icons](https://github.com/lobehub/lobe-icons)（MIT），相关商标归各自所有者所有，见 [`src/renderer/src/assets/brand/README.md`](src/renderer/src/assets/brand/README.md)。
+
+## 友链
+
+本项目积极参与并认可 [LINUX DO 社区](https://linux.do)，感谢佬友们的支持与反馈。
