@@ -1428,17 +1428,18 @@ export class AccountHost implements IAccountHost {
     const wake = this.wakeUrl.get(a.id)
     this.wakeUrl.delete(a.id)
     const startUrl = this.loginOnCreate.delete(a.id) ? LOGIN_PAGE_URL[a.platform] : wake ?? PLATFORM_HOME[a.platform]
-    // 页面身份（原生 navigator.userAgentData 等）必须在第一个请求之前设好；时区 / 语言账号设置了才覆盖（留空 = 系统值）
-    void applyPageIdentity(wc, this.identityFor(a, ses), this.pageOptsFor(a))
-      .catch(() => false)
-      .then(() => {
-        if (!live(wc)) return
-        return wc.loadURL(startUrl)
-      })
-      .catch((e: unknown) => {
+    // 页面身份（原生 navigator.userAgentData 等）要在第一个请求之前设好；时区 / 语言账号设置了才覆盖（留空 = 系统值）。
+    // 不能等 applyPageIdentity() 完成再 loadURL：新建的 WebContents 在第一次 loadURL 之前还没有 renderer，
+    // Electron 45（Windows）下此时 webContents.debugger.sendCommand() 的 Promise 会一直不返回，等它就永远
+    // 走不到 loadURL，账号一直显示「唤醒中…」。这里只发起、不等待：debugger 已 attach，Emulation 命令在
+    // loadURL 之前排进队列，renderer 起来后照常生效。
+    void applyPageIdentity(wc, this.identityFor(a, ses), this.pageOptsFor(a)).catch(() => false)
+    if (live(wc)) {
+      wc.loadURL(startUrl).catch((e: unknown) => {
         // ERR_ABORTED 常见于登录页立即重定向，不算失败
         if (!/ERR_ABORTED|\(-3\)/.test(String(e))) console.warn(`[accounts ${a.id}] 加载失败`, String(e))
       })
+    }
     return m
   }
 

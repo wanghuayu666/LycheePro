@@ -398,8 +398,10 @@ export async function updatePageIdentity(wc: WebContents, ident: SessionIdentity
 }
 
 /**
- * 页面身份（CDP）：在 loadURL 之前调用并等待。原生提供 navigator.userAgentData（brands / getHighEntropyValues），
+ * 页面身份（CDP）：在 loadURL 之前发起。原生提供 navigator.userAgentData（brands / getHighEntropyValues），
  * 跨进程 iframe 自动附加后同样设置再放行。失败只记日志（请求头仍由会话层改写）。
+ * 注意：调用方不要 await 它 —— 新建的 WebContents 尚无 renderer 时 sendCommand 的 Promise 可能一直不返回
+ * （Electron 45 / Windows），等它会把 loadURL 卡死。
  */
 export async function applyPageIdentity(wc: WebContents, ident: SessionIdentity, opts: PageIdentityOptions = {}): Promise<boolean> {
   if (attachedPages.has(wc)) return true
