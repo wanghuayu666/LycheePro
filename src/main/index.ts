@@ -170,6 +170,10 @@ app.whenReady().then(() => {
   mainWindow = createWindow()
   mainWindow.on('closed', () => {
     mainWindow = null
+    // 非 macOS：主窗口关了就该退出。有账号常驻时，隐藏的停车窗口还开着，window-all-closed
+    // 不会触发，进程会留在后台变成没有窗口的「幽灵」——再次启动又会被单实例锁直接退掉
+    // （用户看到的就是双击后闪一下没了）。
+    if (process.platform !== 'darwin') app.quit()
   })
   // 执行 Agent 真连通检测：每次启动后台测一次（线路 → 模型），不阻塞界面
   void agents.startupCheck()
